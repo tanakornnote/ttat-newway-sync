@@ -1,26 +1,20 @@
-// ตัวทำงาน: รอบเดียวจบ (เริ่มจากการกดปุ่ม Sync ในหน้าเว็บที่สั่ง workflow_dispatch)
-// 1) ประกาศ challenge/verifier  2) จัดการคำขอที่ค้างอยู่  3) ถ้าสั่งรันด้วยมือพร้อม URL ทดสอบ → ซิงก์ครั้งเดียว
+// ตัวทำงาน: รอบเดียวจบ เริ่มจาก workflow_dispatch
+//   REQ_ID  = รหัสคำขอจากปุ่มในหน้าเว็บ (มี → บันทึก URL ที่ส่งมา, ซิงก์, ตอบที่ sync/reply)
+//   URL_INPUT = URL หน้าผล (ว่าง = ใช้ค่าที่บันทึกไว้ที่ sync/config); สั่งด้วยมือโดยไม่มี REQ_ID จะไม่แตะ sync/config
 import fs from "node:fs";
 import { createFirebase } from "./firebase.mjs";
 import { createHandler } from "./handler.mjs";
 import { runSync } from "./run_sync.mjs";
 
-const password = process.env.SYNC_PASSWORD;
-if (!password) { console.error("ไม่พบ SYNC_PASSWORD (ตั้งเป็น GitHub Secret)"); process.exit(1); }
 const mode = process.env.SYNC_MODE === "write" ? "write" : "dry-run";
-
 const matches = JSON.parse(fs.readFileSync(new URL("../data/matches.json", import.meta.url), "utf8"));
 const index = new Map(matches.map((m) => [m.key, { h1: m.h1, h2: m.h2 }]));
 const fb = createFirebase();
-const urlOverride = process.env.URL_OVERRIDE || "";
-const handler = createHandler({ fb, password, mode, urlOverride, runSync: ({ url, mode: m }) => runSync({ fb, url, mode: m, index }) });
+const handler = createHandler({ fb, mode, runSync: ({ url, mode: m }) => runSync({ fb, url, mode: m, index }) });
 
-await handler.ensureChallenge();
-await handler.ensureVerifier();
-console.log(`worker เริ่มแล้ว โหมด ${mode}`);
-const handled = await handler.pollOnce();
-console.log(handled ? "จัดการคำขอจากหน้าเว็บแล้ว" : "ไม่มีคำขอค้างอยู่");
-if (!handled && urlOverride) {
-  const r = await handler.doSync("manual");
-  console.log("ซิงก์ทดสอบ:", r.message);
-}
+const id = process.env.REQ_ID || "";
+const url = process.env.URL_INPUT || "";
+console.log(`worker เริ่มแล้ว โหมด ${mode} · ${id ? "คำขอจากปุ่ม" : "สั่งด้วยมือ"}`);
+const r = id ? await handler.runRequested({ id, url }) : await handler.doSync("manual", url || undefined);
+console.log(r.message);
+process.exitCode = r.ok ? 0 : 1;

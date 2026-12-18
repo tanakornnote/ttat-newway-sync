@@ -1,10 +1,14 @@
 name: sync
-# ไม่มี schedule: เริ่มเฉพาะเมื่อมีคนกดปุ่ม Sync ในหน้าเว็บ (workflow_dispatch) หรือสั่งด้วยมือ
+# ไม่มี schedule: เริ่มเฉพาะเมื่อมีคนกดปุ่ม Sync ในหน้าเว็บ (เกตเวย์ Netlify Function ตรวจรหัสแล้วสั่ง workflow_dispatch) หรือสั่งด้วยมือ
 on:
   workflow_dispatch:
     inputs:
       url:
-        description: "ทดสอบด้วยมือ: URL หน้าผล (ไม่ระบุ = จัดการคำขอจากหน้าเว็บ)"
+        description: "URL หน้าผลของสมาคม (ว่าง = ใช้ค่าที่บันทึกไว้)"
+        required: false
+        default: ""
+      req_id:
+        description: "รหัสคำขอจากปุ่ม Sync ในหน้าเว็บ (สั่งด้วยมือให้เว้นว่าง)"
         required: false
         default: ""
 concurrency:
@@ -25,6 +29,6 @@ jobs:
       - run: npm ci
       - run: node src/worker.mjs
         env:
-          SYNC_PASSWORD: ${{ secrets.SYNC_PASSWORD }}
-          URL_OVERRIDE: ${{ inputs.url }}
+          URL_INPUT: ${{ inputs.url }}
+          REQ_ID: ${{ inputs.req_id }}
           SYNC_MODE: ${{ vars.SYNC_MODE || 'dry-run' }}

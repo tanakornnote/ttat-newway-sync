@@ -1,15 +1,17 @@
 # ttat-newway-sync
 
-ตัวทำงานซิงก์ผลแข่ง KING CUP 2026 จากไฟล์ Excel ของสมาคม เข้า Firebase ของ NEWWAY SPORT Tracker
+ตัวทำงานซิงก์ผลแข่ง KING CUP 2026 จากไฟล์ Excel ของสมาคม เข้า Firebase ของหน้าเว็บ NEWWAY SPORT (repo สาธารณะ: ไม่เก็บชื่อนักกีฬา มีแต่ hash ของชื่อใน `data/matches.json`)
 
-- ทำงานบน GitHub Actions (`.github/workflows/sync.yml`) ทุก 5 นาที แต่ละรอบวนตรวจคำขอจากหน้าเว็บทุก ~5 วินาที
-- หน้าเว็บ (ปุ่มเฟือง ⚙️) ส่งคำขอผ่าน Firebase `ambassador2026/sync/*` พร้อม proof ของรหัสผ่านที่ใช้ได้ครั้งเดียว
-- โหมดเริ่มต้นคือ **dry-run** (ยังไม่เขียนผลลง `scores/`) ตั้งตัวแปร repo `SYNC_MODE=write` เมื่อ parser พร้อม
+- **ไม่มี schedule และไม่มีตัวทำงานเปิดค้าง** workflow `sync.yml` เป็น `workflow_dispatch` อย่างเดียว ทำงานรอบเดียวจบ (~1 นาที)
+- คนกดปุ่ม Sync ในหน้าเว็บ (เฟือง ⚙️) → เกตเวย์ **Netlify Function** (repo `ttat-newway-app`, `netlify/functions/sync.mjs`) ตรวจรหัสผ่านและจำกัด 1 ครั้งต่อ 5 นาที
+  แล้วสั่ง workflow นี้ด้วยโทเค็นที่อยู่ใน environment variable ของ Netlify (โทเค็น/รหัสผ่านไม่อยู่ใน Firebase หรือในเบราว์เซอร์)
+- inputs: `url` (URL หน้าผลของสมาคม ว่าง = ใช้ค่าที่บันทึกไว้ที่ Firebase `sync/config`), `req_id` (รหัสคำขอ หน้าเว็บรอผลที่ `sync/reply` ตามรหัสนี้)
+- ผู้ที่สั่ง workflow ได้มีแค่ผู้ถือโทเค็นของ repo นี้ จึงไม่ต้องตรวจรหัสผ่านซ้ำในตัวทำงาน; URL ต้องผ่านรายการอนุญาต (https, `ttatregister.github.io`)
+- โหมดเริ่มต้นคือ **dry-run** (ยังไม่เขียนผลลง `scores/`) ตั้งตัวแปร repo `SYNC_MODE=write` เพื่อเปิดเขียนจริง (เขียนเฉพาะนัดที่ว่าง ผลที่ขัดกันไม่ถูกเขียนทับ)
 
 ## ตั้งค่า
-1. ตั้งรหัสผ่านเป็น secret (พิมพ์รหัสเองที่คำสั่ง ไม่ต้องใส่ในแชตหรือไฟล์):
-   `gh secret set SYNC_PASSWORD --repo tanakornnote/ttat-newway-sync`
-2. สั่งรันครั้งแรก: `gh workflow run sync.yml --repo tanakornnote/ttat-newway-sync`
+1. โทเค็น GitHub (fine-grained, Actions: Read and write เฉพาะ repo นี้) และรหัสผ่านเฟือง ตั้งเป็น environment variable `GITHUB_TOKEN` และ `SYNC_PASSWORD` ใน Netlify (Site configuration → Environment variables, scope: Functions, ติ๊ก "contains secret values")
+2. ทดลองสั่งด้วยมือ: `gh workflow run sync.yml --repo tanakornnote/ttat-newway-sync -f url=https://ttatregister.github.io/result/Ambassador-Cup-2026.html`
 3. เปิดโหมดเขียนจริงภายหลัง: `gh variable set SYNC_MODE --body write --repo tanakornnote/ttat-newway-sync`
 
 ## ทดสอบ
