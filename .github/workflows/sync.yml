@@ -1,11 +1,10 @@
 name: sync
+# ไม่มี schedule: เริ่มเฉพาะเมื่อมีคนกดปุ่ม Sync ในหน้าเว็บ (workflow_dispatch) หรือสั่งด้วยมือ
 on:
-  schedule:
-    - cron: "*/5 * * * *"
   workflow_dispatch:
     inputs:
       url:
-        description: "ทดสอบด้วยมือ: URL หน้าผล (ไม่ระบุ = ใช้ค่าจากเฟือง)"
+        description: "ทดสอบด้วยมือ: URL หน้าผล (ไม่ระบุ = จัดการคำขอจากหน้าเว็บ)"
         required: false
         default: ""
 concurrency:
@@ -16,7 +15,7 @@ permissions:
 jobs:
   worker:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

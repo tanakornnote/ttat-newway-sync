@@ -102,48 +102,54 @@ test("handler: wrong password is rejected, nonce rotates, nothing runs", async (
   assert.equal(s.calls.length, 0);
 });
 
-test("handler: replaying a used proof fails (nonce is single-use)", async () => {
+test("handler: replaying a used proof fails (nonce is single-use); an already-answered request is not run twice", async () => {
   const s = await setup();
   const { nonce } = await s.fb.get("sync/challenge");
-  const req = { id: "a1", kind: "auth", nonce, proof: proofFor(PW, nonce) };
+  const req = { id: "a1", kind: "sync", nonce, proof: proofFor(PW, nonce) };
   await s.fb.put("sync/request", req);
-  await s.h.pollOnce();
+  assert.equal(await s.h.pollOnce(), true);
   assert.equal((await s.fb.get("sync/reply")).ok, true);
-  await s.fb.put("sync/request", { ...req, id: "a2" });     // เล่นซ้ำด้วย proof เดิม
+  assert.equal(await s.h.pollOnce(), false);                  // คำขอเดิมที่ตอบแล้ว ไม่ทำซ้ำ
+  assert.equal(s.calls.length, 1);
+  await s.fb.put("sync/request", { ...req, id: "a2" });       // เล่นซ้ำด้วย proof เดิม
   await s.h.pollOnce();
   const r = await s.fb.get("sync/reply");
   assert.equal(r.ok, false);
   assert.match(r.message, /หมดอายุ/);
+  assert.equal(s.calls.length, 1);
 });
 
-test("handler: auth ok; save_url validates the allowlist; sync respects the 1/min limit", async () => {
+test("handler: sync with a URL saves it (allowlist only); 5-minute limit persists in Firebase", async () => {
   const s = await setup();
-  assert.equal((await s.send("auth")).ok, true);
-  assert.equal((await s.send("save_url", { url: "https://evil.com/x" })).ok, false);
+  const bad = await s.send("sync", { url: "https://evil.com/x" });
+  assert.equal(bad.ok, false);
   assert.equal((await s.fb.get("sync/config")).url, URL_OK);
+  assert.equal(s.calls.length, 0);
   const NEW = "https://ttatregister.github.io/result/new.html";
-  assert.equal((await s.send("save_url", { url: NEW })).ok, true);
-  assert.equal((await s.fb.get("sync/config")).url, NEW);
-  const r1 = await s.send("sync");
+  const r1 = await s.send("sync", { url: NEW });
   assert.equal(r1.ok, true);
-  assert.equal(s.calls.length, 1);
+  assert.equal((await s.fb.get("sync/config")).url, NEW);
   assert.equal(s.calls[0].url, NEW);
+  s.advance(60_000);
   const r2 = await s.send("sync");
   assert.equal(r2.ok, false);
-  assert.match(r2.message, /1 ครั้งต่อนาที/);
-  s.advance(61_000);
+  assert.match(r2.message, /1 ครั้งต่อ 5 นาที/);
+  assert.equal(s.calls.length, 1);
+  s.advance(5 * 60_000);
   assert.equal((await s.send("sync")).ok, true);
   assert.equal(s.calls.length, 2);
+  assert.equal(s.calls[1].url, NEW);                          // ไม่ส่ง url = ใช้ค่าที่บันทึกไว้
 });
 
-test("handler: five wrong passwords lock requests for a minute", async () => {
+test("handler: five wrong passwords lock requests (state kept in Firebase, survives a new worker instance)", async () => {
   const s = await setup();
-  for (let i = 0; i < 5; i++) await s.send("auth", {}, "ผิด");
-  const locked = await s.send("auth");                       // รหัสถูกแต่ถูกล็อก
+  for (let i = 0; i < 5; i++) await s.send("sync", {}, "ผิด");
+  assert.ok((await s.fb.get("sync/lock")).until > 0);
+  const locked = await s.send("sync");                         // รหัสถูกแต่ถูกล็อก
   assert.equal(locked.ok, false);
-  assert.match(locked.message, /รอ 1 นาที/);
-  s.advance(61_000);
-  assert.equal((await s.send("auth")).ok, true);
+  assert.match(locked.message, /ลองรหัสผิดหลายครั้ง/);
+  s.advance(5 * 60_000 + 1000);
+  assert.equal((await s.send("sync")).ok, true);
 });
 
 test("handler: sync without a URL, and a failing download, are reported (no crash)", async () => {
@@ -230,4 +236,15 @@ test("orient: same order keeps the score, swapped order flips it, unknown names 
   assert.deepEqual(r3.matches, []);
   assert.deepEqual(r3.nameMismatch, ["K1"]);
   assert.deepEqual(orientMatches([{ key: "K1", score: "3-1" }], index).matches, [{ key: "K1", score: "3-1" }]);
+});
+
+test("tokenbox: round-trips, wrong password fails, boxes differ every time and never contain the token", async () => {
+  const { encryptToken, decryptToken } = await import("../src/tokenbox.mjs");
+  const tok = "github_pat_TEST_ONLY_0123456789";
+  const box = await encryptToken("รหัสผ่านยาว", tok);
+  assert.equal(await decryptToken("รหัสผ่านยาว", box), tok);
+  await assert.rejects(() => decryptToken("ผิด", box));
+  const box2 = await encryptToken("รหัสผ่านยาว", tok);
+  assert.notEqual(box.ct, box2.ct);
+  assert.ok(!JSON.stringify(box).includes("TEST_ONLY"));
 });
