@@ -9,7 +9,7 @@ const MAX_FAILS = 5;
 const LOCK_MS = 60_000;
 const SYNC_MIN_GAP_MS = 60_000;
 
-export function createHandler({ fb, password, runSync, mode = "dry-run", now = () => Date.now() }) {
+export function createHandler({ fb, password, runSync, mode = "dry-run", now = () => Date.now(), urlOverride = "" }) {
   let fails = 0;
   let lockedUntil = 0;
   let lastSyncAt = 0;
@@ -45,7 +45,8 @@ export function createHandler({ fb, password, runSync, mode = "dry-run", now = (
   }
 
   async function doSync(trigger) {
-    const config = await fb.get("sync/config");
+    // urlOverride: ใช้ทดสอบด้วยมือผ่าน workflow_dispatch เท่านั้น (ไม่แตะค่าใน Firebase)
+    const config = urlOverride ? { url: urlOverride } : await fb.get("sync/config");
     if (!config?.url) return { ok: false, message: "ยังไม่ได้ตั้ง URL หน้าผลของสมาคม" };
     if (!isAllowedUrl(config.url)) return { ok: false, message: "URL ไม่อยู่ในรายการที่อนุญาต" };
     await setStatus({ state: "running", trigger });

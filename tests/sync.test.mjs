@@ -179,3 +179,14 @@ test("runSync: dry-run never writes scores; write mode writes only empty matches
   assert.equal(s3.written, 0);
   assert.deepEqual(await fb3.get("scores"), {});
 });
+
+test("handler: urlOverride is used for sync but never written to config; disallowed override is refused", async () => {
+  const fb = fakeFb({ sync: { config: { url: URL_OK } } });
+  const seen = [];
+  const mk = (urlOverride) => createHandler({ fb, password: PW, urlOverride, runSync: async (a) => { seen.push(a.url); return { at: 1, mode: "dry-run", parsed: 0, wouldWrite: 0, written: 0, same: 0, conflicts: [], sheets: [] }; } });
+  const OV = "https://ttatregister.github.io/result/Ambassador-Cup-2026.html";
+  assert.equal((await mk(OV).doSync("auto")).ok, true);
+  assert.deepEqual(seen, [OV]);
+  assert.equal((await fb.get("sync/config")).url, URL_OK);
+  assert.equal((await mk("https://evil.com/x").doSync("auto")).ok, false);
+});

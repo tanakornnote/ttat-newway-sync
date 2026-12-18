@@ -15,7 +15,7 @@ const matches = JSON.parse(fs.readFileSync(new URL("../data/matches.json", impor
 const validKeys = new Set(matches.map((m) => m.key));
 const fb = createFirebase();
 const handler = createHandler({
-  fb, password, mode,
+  fb, password, mode, urlOverride: process.env.URL_OVERRIDE || "",
   runSync: ({ url, mode: m }) => runSync({ fb, url, mode: m, validKeys }),
 });
 

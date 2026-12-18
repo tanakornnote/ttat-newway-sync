@@ -2,7 +2,12 @@ name: sync
 on:
   schedule:
     - cron: "*/5 * * * *"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "ทดสอบด้วยมือ: URL หน้าผล (ไม่ระบุ = ใช้ค่าจากเฟือง)"
+        required: false
+        default: ""
 concurrency:
   group: sync
   cancel-in-progress: false
@@ -22,4 +27,5 @@ jobs:
       - run: node src/worker.mjs
         env:
           SYNC_PASSWORD: ${{ secrets.SYNC_PASSWORD }}
+          URL_OVERRIDE: ${{ inputs.url }}
           SYNC_MODE: ${{ vars.SYNC_MODE || 'dry-run' }}
