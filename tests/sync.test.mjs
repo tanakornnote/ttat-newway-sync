@@ -1,0 +1,181 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { proofFor, verifyProof } from "../src/auth.mjs";
+import { isAllowedUrl } from "../src/allowlist.mjs";
+import { planWrites } from "../src/plan.mjs";
+import { createHandler } from "../src/handler.mjs";
+import { runSync } from "../src/run_sync.mjs";
+
+// Firebase จำลองในหน่วยความจำ
+function fakeFb(init = {}) {
+  const data = structuredClone(init);
+  const walk = (path, create) => {
+    const parts = path.split("/").filter(Boolean);
+    let o = data;
+    for (const p of parts.slice(0, -1)) { if (typeof o[p] !== "object" || o[p] === null) { if (!create) return [undefined, null]; o[p] = {}; } o = o[p]; }
+    return [o, parts.at(-1)];
+  };
+  return {
+    data,
+    async get(path) { const [o, k] = walk(path, false); return o === undefined ? null : (o[k] ?? null); },
+    async put(path, v) { const [o, k] = walk(path, true); o[k] = structuredClone(v); },
+    async patch(path, v) { const [o, k] = walk(path, true); o[k] = { ...(o[k] || {}), ...structuredClone(v) }; },
+    async remove(path) { const [o, k] = walk(path, false); if (o) delete o[k]; },
+  };
+}
+const PW = "รหัสทดสอบ-ยาวพอสมควร";
+const URL_OK = "https://ttatregister.github.io/result/KING-CUP-2026.html";
+
+async function setup({ runSyncImpl, mode = "dry-run", config = { url: URL_OK } } = {}) {
+  let t = 1_000_000;
+  const fb = fakeFb({ sync: { config } });
+  const calls = [];
+  const h = createHandler({
+    fb, password: PW, mode, now: () => t,
+    runSync: runSyncImpl || (async (a) => { calls.push(a); return { at: t, mode: a.mode, parsed: 0, wouldWrite: 0, written: 0, same: 0, conflicts: [], sheets: [{ name: "B13" }] }; }),
+  });
+  await h.ensureChallenge();
+  const advance = (ms) => { t += ms; };
+  const send = async (kind, extra = {}, pw = PW) => {
+    const { nonce } = await fb.get("sync/challenge");
+    const id = `${kind}-${t}-${Math.random()}`;
+    await fb.put("sync/request", { id, kind, nonce, proof: proofFor(pw, nonce), at: t, ...extra });
+    await h.pollOnce();
+    return fb.get("sync/reply");
+  };
+  return { fb, h, send, calls, advance };
+}
+
+test("proof: correct password verifies, wrong or malformed does not", () => {
+  const p = proofFor("abc", "n1");
+  assert.equal(p.length, 64);
+  assert.ok(verifyProof("abc", "n1", p));
+  assert.ok(!verifyProof("abd", "n1", p));
+  assert.ok(!verifyProof("abc", "n2", p));
+  assert.ok(!verifyProof("abc", "n1", "zz"));
+  assert.ok(!verifyProof("", "n1", p));
+});
+
+test("URL allowlist: https ttatregister.github.io only", () => {
+  assert.ok(isAllowedUrl(URL_OK));
+  for (const bad of ["http://ttatregister.github.io/x", "https://evil.com/x", "https://ttatregister.github.io.evil.com/x", "https://user:pw@ttatregister.github.io/x", "javascript:alert(1)", "", null])
+    assert.ok(!isAllowedUrl(bad), String(bad));
+});
+
+test("planWrites: writes only empty matches; differing results are conflicts, never overwritten", () => {
+  const valid = new Set(["A-1", "A-2", "A-3", "A-4"]);
+  const r = planWrites(
+    [{ key: "A-1", score: "3-0" }, { key: "A-2", score: "3-1" }, { key: "A-3", score: "0-3" }, { key: "Z-9", score: "3-0" }, { key: "A-4", score: "5-0" }],
+    { "A-2": "3-1", "A-3": "3-0" }, valid);
+  assert.deepEqual(r.writes, { "A-1": "3-0" });
+  assert.deepEqual(r.same, ["A-2"]);
+  assert.deepEqual(r.conflicts, [{ key: "A-3", system: "3-0", file: "0-3" }]);
+  assert.deepEqual(r.unknown, ["Z-9"]);
+  assert.equal(r.invalid.length, 1);
+});
+
+test("verifier: published salt+hash matches the password, is stable, and is replaced when the password changes", async () => {
+  const s = await setup();
+  await s.h.ensureVerifier();
+  const v1 = await s.fb.get("sync/verifier");
+  assert.ok(verifyProof(PW, v1.salt, v1.hash));
+  assert.ok(!JSON.stringify(v1).includes(PW));
+  await s.h.ensureVerifier();
+  assert.deepEqual(await s.fb.get("sync/verifier"), v1);
+  const h2 = createHandler({ fb: s.fb, password: "รหัสใหม่", runSync: async () => ({}) });
+  await h2.ensureVerifier();
+  const v2 = await s.fb.get("sync/verifier");
+  assert.notDeepEqual(v2, v1);
+  assert.ok(verifyProof("รหัสใหม่", v2.salt, v2.hash));
+});
+
+test("handler: wrong password is rejected, nonce rotates, nothing runs", async () => {
+  const s = await setup();
+  const before = (await s.fb.get("sync/challenge")).nonce;
+  const r = await s.send("sync", {}, "ผิด");
+  assert.equal(r.ok, false);
+  assert.match(r.message, /รหัสผ่านไม่ถูกต้อง/);
+  assert.notEqual((await s.fb.get("sync/challenge")).nonce, before);
+  assert.equal(s.calls.length, 0);
+});
+
+test("handler: replaying a used proof fails (nonce is single-use)", async () => {
+  const s = await setup();
+  const { nonce } = await s.fb.get("sync/challenge");
+  const req = { id: "a1", kind: "auth", nonce, proof: proofFor(PW, nonce) };
+  await s.fb.put("sync/request", req);
+  await s.h.pollOnce();
+  assert.equal((await s.fb.get("sync/reply")).ok, true);
+  await s.fb.put("sync/request", { ...req, id: "a2" });     // เล่นซ้ำด้วย proof เดิม
+  await s.h.pollOnce();
+  const r = await s.fb.get("sync/reply");
+  assert.equal(r.ok, false);
+  assert.match(r.message, /หมดอายุ/);
+});
+
+test("handler: auth ok; save_url validates the allowlist; sync respects the 1/min limit", async () => {
+  const s = await setup();
+  assert.equal((await s.send("auth")).ok, true);
+  assert.equal((await s.send("save_url", { url: "https://evil.com/x" })).ok, false);
+  assert.equal((await s.fb.get("sync/config")).url, URL_OK);
+  const NEW = "https://ttatregister.github.io/result/new.html";
+  assert.equal((await s.send("save_url", { url: NEW })).ok, true);
+  assert.equal((await s.fb.get("sync/config")).url, NEW);
+  const r1 = await s.send("sync");
+  assert.equal(r1.ok, true);
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.calls[0].url, NEW);
+  const r2 = await s.send("sync");
+  assert.equal(r2.ok, false);
+  assert.match(r2.message, /1 ครั้งต่อนาที/);
+  s.advance(61_000);
+  assert.equal((await s.send("sync")).ok, true);
+  assert.equal(s.calls.length, 2);
+});
+
+test("handler: five wrong passwords lock requests for a minute", async () => {
+  const s = await setup();
+  for (let i = 0; i < 5; i++) await s.send("auth", {}, "ผิด");
+  const locked = await s.send("auth");                       // รหัสถูกแต่ถูกล็อก
+  assert.equal(locked.ok, false);
+  assert.match(locked.message, /รอ 1 นาที/);
+  s.advance(61_000);
+  assert.equal((await s.send("auth")).ok, true);
+});
+
+test("handler: sync without a URL, and a failing download, are reported (no crash)", async () => {
+  const s0 = await setup({ config: null });
+  const r0 = await s0.send("sync");
+  assert.equal(r0.ok, false);
+  assert.match(r0.message, /ยังไม่ได้ตั้ง URL/);
+  const s1 = await setup({ runSyncImpl: async () => { throw new Error("ไม่พบลิงก์ดาวน์โหลด Excel"); } });
+  const r1 = await s1.send("sync");
+  assert.equal(r1.ok, false);
+  const st = await s1.fb.get("sync/status");
+  assert.equal(st.state, "error");
+  assert.match(st.last_error, /ไม่พบลิงก์/);
+});
+
+test("runSync: dry-run never writes scores; write mode writes only empty matches", async () => {
+  const wb = { SheetNames: ["B13"], Sheets: { B13: { "!ref": "A1:C3" } } };
+  const base = { url: URL_OK, validKeys: new Set(["B17-G1-M1"]), download: async () => ({ buffer: Buffer.from("PK"), name: "x.xlsx" }), readWorkbook: () => wb };
+  const fb = fakeFb({ scores: {} });
+  const s = await runSync({ ...base, fb, mode: "dry-run" });
+  assert.equal(s.sheets[0].name, "B13");
+  assert.equal(s.written, 0);
+  assert.deepEqual(await fb.get("scores"), {});
+  assert.ok(await fb.get(`sync/log/${s.at}`));
+  // write mode: เขียนเฉพาะนัดที่ว่าง, ไม่แตะผลที่ขัดกัน
+  const parse = () => ({ matches: [{ key: "B17-G1-M1", score: "3-1" }, { key: "B17-G1-M2", score: "0-3" }], report: { sheets: [{ name: "B17", range: "A1:B2" }] } });
+  const fb2 = fakeFb({ scores: { "B17-G1-M2": "3-0" } });
+  const s2 = await runSync({ ...base, validKeys: new Set(["B17-G1-M1", "B17-G1-M2"]), fb: fb2, mode: "write", parse });
+  assert.equal(s2.written, 1);
+  assert.equal((await fb2.get("scores"))["B17-G1-M1"], "3-1");
+  assert.equal((await fb2.get("scores"))["B17-G1-M2"], "3-0");
+  assert.equal(s2.conflicts.length, 1);
+  const fb3 = fakeFb({ scores: {} });
+  const s3 = await runSync({ ...base, validKeys: new Set(["B17-G1-M1"]), fb: fb3, mode: "dry-run", parse });
+  assert.equal(s3.wouldWrite, 1);
+  assert.equal(s3.written, 0);
+  assert.deepEqual(await fb3.get("scores"), {});
+});
