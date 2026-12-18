@@ -12,11 +12,11 @@ const RUN_MS = Number(process.env.RUN_MS || 290_000);
 const POLL_MS = Number(process.env.POLL_MS || 5_000);
 
 const matches = JSON.parse(fs.readFileSync(new URL("../data/matches.json", import.meta.url), "utf8"));
-const validKeys = new Set(matches.map((m) => m.key));
+const index = new Map(matches.map((m) => [m.key, { h1: m.h1, h2: m.h2 }]));
 const fb = createFirebase();
 const handler = createHandler({
   fb, password, mode, urlOverride: process.env.URL_OVERRIDE || "",
-  runSync: ({ url, mode: m }) => runSync({ fb, url, mode: m, validKeys }),
+  runSync: ({ url, mode: m }) => runSync({ fb, url, mode: m, index }),
 });
 
 const end = Date.now() + RUN_MS;

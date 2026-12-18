@@ -5,6 +5,9 @@ import { isAllowedUrl } from "../src/allowlist.mjs";
 import { planWrites } from "../src/plan.mjs";
 import { createHandler } from "../src/handler.mjs";
 import { runSync } from "../src/run_sync.mjs";
+import { nameHash } from "../src/names.mjs";
+import { parseScheduleRows, isFinished } from "../src/parse.mjs";
+import { orientMatches } from "../src/orient.mjs";
 
 // Firebase จำลองในหน่วยความจำ
 function fakeFb(init = {}) {
@@ -158,7 +161,7 @@ test("handler: sync without a URL, and a failing download, are reported (no cras
 
 test("runSync: dry-run never writes scores; write mode writes only empty matches", async () => {
   const wb = { SheetNames: ["B13"], Sheets: { B13: { "!ref": "A1:C3" } } };
-  const base = { url: URL_OK, validKeys: new Set(["B17-G1-M1"]), download: async () => ({ buffer: Buffer.from("PK"), name: "x.xlsx" }), readWorkbook: () => wb };
+  const base = { url: URL_OK, index: new Map([["B17-G1-M1", {}]]), download: async () => ({ buffer: Buffer.from("PK"), name: "x.xlsx" }), readWorkbook: () => wb };
   const fb = fakeFb({ scores: {} });
   const s = await runSync({ ...base, fb, mode: "dry-run" });
   assert.equal(s.sheets[0].name, "B13");
@@ -168,13 +171,13 @@ test("runSync: dry-run never writes scores; write mode writes only empty matches
   // write mode: เขียนเฉพาะนัดที่ว่าง, ไม่แตะผลที่ขัดกัน
   const parse = () => ({ matches: [{ key: "B17-G1-M1", score: "3-1" }, { key: "B17-G1-M2", score: "0-3" }], report: { sheets: [{ name: "B17", range: "A1:B2" }] } });
   const fb2 = fakeFb({ scores: { "B17-G1-M2": "3-0" } });
-  const s2 = await runSync({ ...base, validKeys: new Set(["B17-G1-M1", "B17-G1-M2"]), fb: fb2, mode: "write", parse });
+  const s2 = await runSync({ ...base, index: new Map([["B17-G1-M1", {}], ["B17-G1-M2", {}]]), fb: fb2, mode: "write", parse });
   assert.equal(s2.written, 1);
   assert.equal((await fb2.get("scores"))["B17-G1-M1"], "3-1");
   assert.equal((await fb2.get("scores"))["B17-G1-M2"], "3-0");
   assert.equal(s2.conflicts.length, 1);
   const fb3 = fakeFb({ scores: {} });
-  const s3 = await runSync({ ...base, validKeys: new Set(["B17-G1-M1"]), fb: fb3, mode: "dry-run", parse });
+  const s3 = await runSync({ ...base, index: new Map([["B17-G1-M1", {}]]), fb: fb3, mode: "dry-run", parse });
   assert.equal(s3.wouldWrite, 1);
   assert.equal(s3.written, 0);
   assert.deepEqual(await fb3.get("scores"), {});
@@ -189,4 +192,42 @@ test("handler: urlOverride is used for sync but never written to config; disallo
   assert.deepEqual(seen, [OV]);
   assert.equal((await fb.get("sync/config")).url, URL_OK);
   assert.equal((await mk("https://evil.com/x").doSync("auto")).ok, false);
+});
+
+// ---------- ตัวอ่านแผ่นงาน (รูปแบบเดียวกับไฟล์สมาคม) ----------
+const HEAD = ["Date", "Time", "No.", "Event", "Round", "Group", "Table", "Name Player 1", "Team 1", "Result", "", "", "", "", "Name Player 2", "Team 2"];
+const row = (no, ev, grp, p1, p2, a, b, round = "R:1") => [46350, 0.375, no, ev, round, grp, 0, p1, "T1", a, "B1/1", "-", "B1/3", b, p2, "T2"];
+
+test("parse: only finished matches (3 vs 0-2) become results; blank, 0-0 and in-progress rows are skipped", () => {
+  const rows = [["Ambassador"], [], HEAD,
+    row(1, "B13", 1, "ก", "ข", 3, 0), row(2, "B13", 2, "ค", "ง", 1, 3), row(3, "B13", 3, "จ", "ฉ", "", ""),
+    row(4, "B13", 4, "ช", "ซ", 0, 0), row(5, "B13", 5, "ฌ", "ญ", 2, 1), row(6, "B13", 6, "ฎ", "ฏ", 3, 3),
+    row(7, "G13", 1, "ฐ", "ฑ", 3, 2, "R:3")];
+  const r = parseScheduleRows(rows);
+  assert.deepEqual(r.map((m) => [m.key, m.score]), [["B13-G1-M1", "3-0"], ["B13-G2-M2", "1-3"], ["G13-G1-M7", "3-2"]]);
+  assert.ok(isFinished(3, 2) && isFinished(0, 3) && !isFinished(3, 3) && !isFinished(2, 2) && !isFinished(4, 0));
+});
+
+test("parse: rows above the header, non-schedule rows and knockout-style rounds are ignored", () => {
+  const rows = [row(9, "B13", 1, "ก", "ข", 3, 0), HEAD, ["", "", "", "", "", "", "", "note"], row(10, "B13", 2, "ค", "ง", 3, 1, "F")];
+  assert.deepEqual(parseScheduleRows(rows), []);
+});
+
+test("names: hash folds spaces, zero-width chars and ำ/า", () => {
+  assert.equal(nameHash("ปิ ญชาน์"), nameHash("ปิญชาน์"));
+  assert.equal(nameHash("กำลัง"), nameHash("กาลัง"));
+  assert.equal(nameHash("A\u200bB"), nameHash("ab"));
+  assert.notEqual(nameHash("ก"), nameHash("ข"));
+});
+
+test("orient: same order keeps the score, swapped order flips it, unknown names are skipped", () => {
+  const index = new Map([["K1", { h1: nameHash("ก"), h2: nameHash("ข") }]]);
+  const r1 = orientMatches([{ key: "K1", score: "3-1", p1: "ก", p2: "ข" }], index);
+  assert.deepEqual(r1.matches, [{ key: "K1", score: "3-1" }]);
+  const r2 = orientMatches([{ key: "K1", score: "3-1", p1: " ข", p2: "ก " }], index);
+  assert.deepEqual(r2.matches, [{ key: "K1", score: "1-3" }]);
+  const r3 = orientMatches([{ key: "K1", score: "3-1", p1: "ก", p2: "ค" }], index);
+  assert.deepEqual(r3.matches, []);
+  assert.deepEqual(r3.nameMismatch, ["K1"]);
+  assert.deepEqual(orientMatches([{ key: "K1", score: "3-1" }], index).matches, [{ key: "K1", score: "3-1" }]);
 });
