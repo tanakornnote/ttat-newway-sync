@@ -1,0 +1,149 @@
+// ซิงก์สายตัดเชือกเดี่ยวและประเภทคู่จากไฟล์ผู้จัด (ต่อจากรอบแบ่งกลุ่มใน run_sync.mjs)
+//   เดี่ยว: อ่านแผ่น "<รุ่น> F" / "<รุ่น> 1 ST" / "<รุ่น> QF n ST" → ทุกนัดที่รู้คู่ครบ → กุญแจ {รุ่น}-{วัน}-{เลขคู่} (นัดชิง = {รุ่น}-final)
+//          1) ถ้าในระบบยังไม่มีคู่ → ลงคู่ให้ (p1=ผู้เล่นบน, p2=ผู้เล่นล่าง + วัน/เวลา/เลขคู่จากช่องตาราง เหมือนตัวเลือกคู่ในแอป)
+//             เฉพาะเมื่อทั้งสองชื่ออยู่ในทะเบียนนักกีฬาของรุ่น (เทียบด้วยแฮช) — ชื่อแปลก/ยังเป็นข้อความแทน = ข้าม
+//          2) ถ้ามีคู่อยู่แล้ว (ลงด้วยมือ) → ตรวจว่าตรงกับไฟล์ (สลับฝั่งได้) ไม่ตรง = ไม่แตะ; ลงให้ครบถ้าขาดฝั่งเดียว
+//          3) นัดที่จบแล้ว → เขียนคะแนน (กลับด้านตาม p1/p2) เฉพาะที่ยังไม่มีผล
+//   คู่:   อ่านแผ่นประเภทคู่ → ชื่อคู่ "ก : ข" → แฮชของคู่ (เรียงชื่อ) → จับกับ data/dbl.json → กุญแจ DBL-{คู่}-{เลขคู่} ของทั้งสองคู่
+// ทุกกรณีที่ไม่แน่ใจ = ข้ามและนับรายงาน ไม่เดา; ไม่เขียนทับคู่หรือผลที่มีอยู่แล้ว; รายงานมีแต่ตัวเลขและกุญแจ ไม่มีชื่อ
+import { readBlocks, bracketMatches, pairHash, foldHash, cleanName } from "./bracket.mjs";
+import { isFinished } from "./parse.mjs";
+
+const KO_SHEET = /^(B9|G9|B11|G11|B13|G13|B15|G15|B17|G17|B19|G19|MS|WS) (F|1 ST|QF \d ST)$/;
+export const DBL_SHEETS = { "BD12-15": "BD1215", "GD12-15": "GD1215", "BD16-19": "BD1619", "GD16-19": "GD1619", MD: "MD", WD: "WD", XD: "XD", BD11: "BD11", GD11: "GD11" };
+
+// คืน { ko: [{key,upper,lower,score}], dbl: [{event,no,day,upper,lower,a,b}], skipped: [ชื่อแผ่น], layoutConflicts }
+export function parseBrackets(workbook, sheetToRows) {
+  const ko = [], dbl = [], skipped = [];
+  let layoutConflicts = 0;
+  for (const name of workbook.SheetNames) {
+    const k = KO_SHEET.exec(name);
+    if (k) {
+      const r = bracketMatches(readBlocks(sheetToRows(workbook.Sheets[name])));
+      if (!r.ok) { skipped.push(name); continue; }
+      layoutConflicts += r.conflicts;
+      for (const m of r.matches) {
+        const key = m.isFinal ? `${k[1]}-final` : (m.no !== null && m.day !== null ? `${k[1]}-${m.day}-${m.no}` : null);
+        if (key) ko.push({ key, event: k[1], isFinal: m.isFinal, upper: m.upper, lower: m.lower, score: m.score });
+      }
+      continue;
+    }
+    const code = DBL_SHEETS[name];
+    if (code) {
+      // ประเภทคู่: ใช้ชื่อในแถวของนัดเอง (สูตรของผู้จัดเติมให้เมื่อรู้คู่แล้ว) — ไม่มีชื่อ/นัดยังไม่จบ = ข้าม
+      for (const b of readBlocks(sheetToRows(workbook.Sheets[name]))) {
+        if (b.no === null || b.day === null || !b.n1 || !b.n2 || /^BYE$/i.test(b.n1) || /^BYE$/i.test(b.n2) || !isFinished(b.a, b.b)) continue;
+        dbl.push({ event: code, no: b.no, day: b.day, upper: b.n1, lower: b.n2, a: b.a, b: b.b });
+      }
+    }
+  }
+  return { ko, dbl, skipped, layoutConflicts };
+}
+
+const flip = (score) => score.split("-").reverse().join("-");
+// ข้อความแทนชื่อที่ผู้จัดใส่ไว้ก่อนรู้ผู้เล่น (เช่น "ที่ 1 กลุ่ม 1 - 23", "RANK1")
+const PLACEHOLDER = /กลุ่ม|RANK|ผู้ชนะ|winner|^[-\s]*$/i;
+
+// วางแผนสายตัดเชือกเดี่ยว: คืน { writes: { กุญแจ: { p1?, p2?, date?, time?, no?, score? } }, counters }
+//   ko = { slots, finals } จาก data/ko.json ; roster = { รุ่น: Set(แฮชชื่อ) } ; knockout = ค่าปัจจุบันใน Firebase
+export function planKo(parsed, ko, roster, knockout) {
+  const writes = {};
+  const c = { created: 0, filled: 0, same: 0, conflicts: [], pairMismatch: 0, waiting: 0, unrecognized: 0, unknown: 0, considered: 0 };
+  const finals = new Set(ko.finals);
+  for (const m of parsed) {
+    const slot = m.isFinal ? null : ko.slots[m.key];
+    if (m.isFinal ? !finals.has(m.event) : !slot) { c.unknown++; continue; }
+    const known = roster[m.event];
+    const hu = foldHash(m.upper), hl = foldHash(m.lower);
+    if (!known || !known.has(hu) || !known.has(hl)) {
+      if (PLACEHOLDER.test(m.upper) || PLACEHOLDER.test(m.lower)) c.waiting++; else c.unrecognized++;
+      continue;
+    }
+    c.considered++;
+    const e = knockout?.[m.key] || {};
+    const patch = {};
+    let swapped = false;     // true = ผู้เล่นบนของไฟล์คือ p2 ของระบบ
+    const e1 = e.p1 ? foldHash(e.p1) : null, e2 = e.p2 ? foldHash(e.p2) : null;
+    if (!e1 && !e2) {
+      patch.p1 = cleanName(m.upper); patch.p2 = cleanName(m.lower);
+      if (slot) Object.assign(patch, { date: slot.date, time: slot.time, no: slot.no });
+      c.created++;
+    } else if (e1 && e2) {
+      if (e1 === hu && e2 === hl) swapped = false;
+      else if (e1 === hl && e2 === hu) swapped = true;
+      else { c.pairMismatch++; continue; }
+    } else if (e1) {
+      if (e1 === hu) patch.p2 = cleanName(m.lower); else if (e1 === hl) { patch.p2 = cleanName(m.upper); swapped = true; } else { c.pairMismatch++; continue; }
+      c.filled++;
+    } else {
+      if (e2 === hl) patch.p1 = cleanName(m.upper); else if (e2 === hu) { patch.p1 = cleanName(m.lower); swapped = true; } else { c.pairMismatch++; continue; }
+      c.filled++;
+    }
+    if (m.score) {
+      const score = swapped ? flip(m.score) : m.score;
+      if (e.score === undefined || e.score === null || e.score === "") patch.score = score;
+      else if (e.score === score) c.same++;
+      else c.conflicts.push({ key: m.key, system: e.score, file: score });
+    }
+    if (Object.keys(patch).length) writes[m.key] = patch;
+  }
+  return { writes, counters: c };
+}
+
+// คู่: dblIndex = Map "{รหัสรุ่น}|{เลขคู่}|{วัน}" -> [{ key, h }]
+export function buildDblIndex(entries) {
+  const idx = new Map();
+  for (const e of entries) {
+    const k = `${e.event}|${e.no}|${e.day}`;
+    if (!idx.has(k)) idx.set(k, []);
+    idx.get(k).push({ key: e.key, h: e.h });
+  }
+  return idx;
+}
+const splitPair = (label) => String(label).split(":").map((s) => s.trim()).filter(Boolean);
+
+export function orientDbl(parsed, dblIndex) {
+  const out = [], c = { unknown: 0, pairMismatch: 0 };
+  for (const m of parsed) {
+    const cands = dblIndex.get(`${m.event}|${m.no}|${m.day}`);
+    if (!cands) { c.unknown++; continue; }
+    const up = splitPair(m.upper), lo = splitPair(m.lower);
+    if (up.length !== 2 || lo.length !== 2) { c.pairMismatch++; continue; }
+    const eu = cands.find((x) => x.h === pairHash(up)), el = cands.find((x) => x.h === pairHash(lo));
+    if (!eu || !el || eu.key === el.key) { c.pairMismatch++; continue; }
+    out.push({ key: eu.key, score: `${m.a}-${m.b}` }, { key: el.key, score: `${m.b}-${m.a}` });
+  }
+  return { matches: out, ...c };
+}
+
+// วางแผน+เขียน: คืนตัวเลขสรุป (ไม่มีชื่อ). write=true จะ PATCH knockout/{กุญแจ} ทีละนัด (คู่/ผลที่ยังไม่มี)
+export async function syncBrackets({ fb, parsed, ko = { slots: {}, finals: [] }, roster = {}, dblIndex = new Map(), write }) {
+  const knockout = (await fb.get("knockout")) || {};
+  const k = planKo(parsed.ko, ko, roster, knockout);
+  const writes = { ...k.writes };
+  // ประเภทคู่: คู่อยู่ในแอปครบแล้ว จึงเขียนเฉพาะคะแนน (เฉพาะที่ยังไม่มีผล)
+  const o2 = orientDbl(parsed.dbl, dblIndex);
+  const dblKeys = new Set([...dblIndex.values()].flat().map((x) => x.key));
+  const dc = { same: 0, conflicts: [], wrote: 0 };
+  for (const { key, score } of o2.matches) {
+    if (!dblKeys.has(key)) continue;
+    const cur = knockout[key]?.score;
+    if (cur === undefined || cur === null || cur === "") { writes[key] = { ...(writes[key] || {}), score }; dc.wrote++; }
+    else if (cur === score) dc.same++;
+    else dc.conflicts.push({ key, system: cur, file: score });
+  }
+  const keys = Object.keys(writes);
+  if (write) for (const key of keys) await fb.patch(`knockout/${key}`, writes[key]);
+  const isDbl = (x) => x.startsWith("DBL-");
+  const kc = k.counters;
+  return {
+    parsed: kc.considered + o2.matches.length,
+    wouldWrite: keys.length, written: write ? keys.length : 0,
+    writtenKo: write ? keys.filter((x) => !isDbl(x)).length : 0, writtenDbl: write ? keys.filter(isDbl).length : 0,
+    pairsCreated: write ? kc.created : 0, pairsWould: kc.created, pairsFilled: kc.filled,
+    same: kc.same + dc.same, conflicts: [...kc.conflicts, ...dc.conflicts].slice(0, 20),
+    waiting: kc.waiting, unrecognized: kc.unrecognized, pairMismatch: kc.pairMismatch + o2.pairMismatch, unknown: kc.unknown + o2.unknown,
+    skippedSheets: parsed.skipped.slice(0, 20), layoutConflicts: parsed.layoutConflicts,
+    writtenKeys: write ? keys : [],
+  };
+}

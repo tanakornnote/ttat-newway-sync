@@ -3,8 +3,9 @@ import { downloadWorkbookBuffer } from "./fetch_xlsx.mjs";
 import { parseWorkbook } from "./parse.mjs";
 import { planWrites } from "./plan.mjs";
 import { orientMatches } from "./orient.mjs";
+import { parseBrackets, syncBrackets } from "./bracket_sync.mjs";
 
-export async function runSync({ fb, url, mode, index, now = () => Date.now(), download = downloadWorkbookBuffer, readWorkbook, parse = parseWorkbook }) {
+export async function runSync({ fb, url, mode, index, now = () => Date.now(), download = downloadWorkbookBuffer, readWorkbook, parse = parseWorkbook, ko = { slots: {}, finals: [] }, roster = {}, dblIndex = new Map(), parseBr = parseBrackets }) {
   const startedAt = now();
   const { buffer, name } = await download(url);
   const XLSX = (await import("xlsx")).default;
@@ -15,9 +16,19 @@ export async function runSync({ fb, url, mode, index, now = () => Date.now(), do
   const scores = (await fb.get("scores")) || {};
   const plan = planWrites(matches, scores, new Set(index.keys()));
   const written = mode === "write" ? Object.keys(plan.writes).length : 0;
-  if (written > 0) {
-    await fb.patch("scores", plan.writes);
-    await fb.put("last_audit", `ซิงก์ผลจากไฟล์ผู้จัด ${written} นัด (${new Date(now()).toISOString().slice(11, 16)} UTC)`);
+  if (written > 0) await fb.patch("scores", plan.writes);
+  // สายตัดเชือกเดี่ยว + ประเภทคู่ (ล้มเหลวส่วนนี้ไม่ทำให้ผลรอบกลุ่มที่เขียนไปแล้วเสียหาย — บันทึกเป็นข้อผิดพลาดแยก)
+  let bracket = null, bracketError = "";
+  try {
+    bracket = await syncBrackets({ fb, parsed: parseBr(workbook, sheetToRows), ko, roster, dblIndex, write: mode === "write" });
+  } catch (e) { bracketError = String(e.message || e).slice(0, 120); }
+  const extra = bracket ? bracket.written : 0;
+  if (written + extra > 0) {
+    const parts = [`กลุ่ม ${written}`];
+    if (bracket && bracket.pairsCreated) parts.push(`ลงคู่ตัดเชือก ${bracket.pairsCreated}`);
+    if (bracket && bracket.writtenKo) parts.push(`ตัดเชือก ${bracket.writtenKo}`);
+    if (bracket && bracket.writtenDbl) parts.push(`คู่ ${bracket.writtenDbl}`);
+    await fb.put("last_audit", `ซิงก์ผลจากไฟล์ผู้จัด ${written + extra} นัด (${parts.join(" · ")}) (${new Date(now()).toISOString().slice(11, 16)} UTC)`);
   }
   const summary = {
     at: startedAt,
@@ -32,6 +43,8 @@ export async function runSync({ fb, url, mode, index, now = () => Date.now(), do
     nameMismatch: nameMismatch.slice(0, 20),
     invalid: plan.invalid.slice(0, 20),
     sheets: report.sheets.slice(0, 80),
+    bracket,
+    bracketError,
   };
   await fb.put(`sync/log/${startedAt}`, summary);
   return summary;

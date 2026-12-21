@@ -44,9 +44,18 @@ export function createHandler({ fb, runSync, mode = "dry-run", now = () => Date.
 }
 
 function briefSummary(s) {
-  return { at: s.at, mode: s.mode, parsed: s.parsed, wouldWrite: s.wouldWrite, written: s.written, same: s.same, conflicts: s.conflicts.length, sheets: s.sheets.length };
+  const b = s.bracket || {};
+  return {
+    at: s.at, mode: s.mode, parsed: s.parsed, wouldWrite: s.wouldWrite, written: s.written, same: s.same, conflicts: s.conflicts.length, sheets: s.sheets.length,
+    ko: s.bracket ? { parsed: b.parsed, wouldWrite: b.wouldWrite, written: b.written, same: b.same, conflicts: b.conflicts.length, pairs: b.pairsCreated, pairMismatch: b.pairMismatch, unrecognized: b.unrecognized } : null,
+    koError: s.bracketError || "",
+  };
 }
 function describe(s) {
-  if (s.mode !== "write") return `ทดลอง (ยังไม่เขียนผล): พบ ${s.sheets.length} แผ่นงาน, อ่านผลได้ ${s.parsed} นัด, จะเขียน ${s.wouldWrite} นัด`;
-  return `เขียนผล ${s.written} นัด, ตรงกับระบบแล้ว ${s.same}, ขัดแย้ง ${s.conflicts.length}`;
+  const b = s.bracket;
+  const w = s.mode === "write";
+  const tail = b ? ` · ตัดเชือก/คู่: ${w ? `เขียน ${b.written}` : `จะเขียน ${b.wouldWrite}`} นัด${(w ? b.pairsCreated : b.pairsWould) ? ` (ลงคู่ให้ ${w ? b.pairsCreated : b.pairsWould})` : ""}, ตรงแล้ว ${b.same}, ขัดแย้ง ${b.conflicts.length}${b.pairMismatch ? `, คู่ไม่ตรงไฟล์ ${b.pairMismatch}` : ""}${b.unrecognized ? `, ชื่อไม่อยู่ในทะเบียน ${b.unrecognized}` : ""}` : "";
+  const err = s.bracketError ? ` · ตัดเชือก/คู่ผิดพลาด: ${s.bracketError}` : "";
+  if (!w) return `ทดลอง (ยังไม่เขียนผล): พบ ${s.sheets.length} แผ่นงาน, อ่านผลกลุ่มได้ ${s.parsed} นัด, จะเขียน ${s.wouldWrite} นัด${tail}${err}`;
+  return `เขียนผลกลุ่ม ${s.written} นัด, ตรงกับระบบแล้ว ${s.same}, ขัดแย้ง ${s.conflicts.length}${tail}${err}`;
 }

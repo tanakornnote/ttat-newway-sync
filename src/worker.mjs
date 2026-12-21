@@ -5,12 +5,16 @@ import fs from "node:fs";
 import { createFirebase } from "./firebase.mjs";
 import { createHandler } from "./handler.mjs";
 import { runSync } from "./run_sync.mjs";
+import { buildDblIndex } from "./bracket_sync.mjs";
 
 const mode = process.env.SYNC_MODE === "write" ? "write" : "dry-run";
 const matches = JSON.parse(fs.readFileSync(new URL("../data/matches.json", import.meta.url), "utf8"));
 const index = new Map(matches.map((m) => [m.key, { h1: m.h1, h2: m.h2 }]));
+const ko = JSON.parse(fs.readFileSync(new URL("../data/ko.json", import.meta.url), "utf8"));
+const roster = Object.fromEntries(Object.entries(JSON.parse(fs.readFileSync(new URL("../data/roster.json", import.meta.url), "utf8"))).map(([ev, hs]) => [ev, new Set(hs)]));
+const dblIndex = buildDblIndex(JSON.parse(fs.readFileSync(new URL("../data/dbl.json", import.meta.url), "utf8")));
 const fb = createFirebase();
-const handler = createHandler({ fb, mode, runSync: ({ url, mode: m }) => runSync({ fb, url, mode: m, index }) });
+const handler = createHandler({ fb, mode, runSync: ({ url, mode: m }) => runSync({ fb, url, mode: m, index, ko, roster, dblIndex }) });
 
 const id = process.env.REQ_ID || "";
 const url = process.env.URL_INPUT || "";
