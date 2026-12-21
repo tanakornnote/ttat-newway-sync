@@ -68,6 +68,20 @@ test("button request: saves an allowed URL, syncs it, and answers with the same 
   assert.equal(st.state, "idle"); assert.equal(st.trigger, "button"); assert.equal(st.last_ok, true);
 });
 
+test("status carries the current mode on every run (the web badge reads it), including after a switch from dry-run to write", async () => {
+  const dry = mk({ mode: "dry-run" });
+  await dry.h.runRequested({ id: "1", url: URL_OK });
+  assert.equal((await dry.fb.get("sync/status")).mode, "dry-run");
+  const w = mk({ mode: "write" });
+  await w.fb.patch("sync/status", { mode: "dry-run" });   // stale value left by an older run
+  await w.h.runRequested({ id: "2", url: URL_OK });
+  assert.equal((await w.fb.get("sync/status")).mode, "write");
+  const bad = mk({ mode: "write", runSyncImpl: async () => { throw new Error("boom"); } });
+  await bad.h.runRequested({ id: "3", url: URL_OK });
+  const st = await bad.fb.get("sync/status");
+  assert.equal(st.state, "error"); assert.equal(st.mode, "write");
+});
+
 test("button request without a URL uses the saved one; with none saved it says so", async () => {
   const s = mk();
   assert.equal((await s.h.runRequested({ id: "a" })).ok, true);

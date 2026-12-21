@@ -13,13 +13,13 @@ export function createHandler({ fb, runSync, mode = "dry-run", now = () => Date.
     const url = urlArg || (await fb.get("sync/config"))?.url;
     if (!url) return { ok: false, message: "ยังไม่ได้ตั้ง URL หน้าผลของสมาคม" };
     if (!isAllowedUrl(url)) return { ok: false, message: "URL ไม่อยู่ในรายการที่อนุญาต" };
-    await setStatus({ state: "running", trigger, started: now() });
+    await setStatus({ state: "running", trigger, started: now(), mode });
     try {
       const summary = await runSync({ url, mode });
-      await setStatus({ state: "idle", last_run: now(), last_ok: true, last_error: null, summary: briefSummary(summary) });
+      await setStatus({ state: "idle", mode, last_run: now(), last_ok: true, last_error: null, summary: briefSummary(summary) });
       return { ok: true, message: describe(summary) };
     } catch (e) {
-      await setStatus({ state: "error", last_run: now(), last_ok: false, last_error: String(e.message || e).slice(0, 200) });
+      await setStatus({ state: "error", mode, last_run: now(), last_ok: false, last_error: String(e.message || e).slice(0, 200) });
       return { ok: false, message: `ซิงก์ไม่สำเร็จ: ${String(e.message || e).slice(0, 120)}` };
     }
   }
