@@ -48,12 +48,27 @@ const PLACEHOLDER = /กลุ่ม|RANK|ผู้ชนะ|winner|^[-\s]*$/i;
 //   ko = { slots, finals } จาก data/ko.json ; roster = { รุ่น: Set(แฮชชื่อ) } ; knockout = ค่าปัจจุบันใน Firebase
 export function planKo(parsed, ko, roster, knockout) {
   const writes = {};
-  const c = { created: 0, filled: 0, same: 0, conflicts: [], pairMismatch: 0, waiting: 0, unrecognized: 0, unknown: 0, considered: 0 };
+  const c = { advanced: 0, halfSame: 0, created: 0, filled: 0, same: 0, conflicts: [], pairMismatch: 0, waiting: 0, unrecognized: 0, unknown: 0, considered: 0 };
   const finals = new Set(ko.finals);
   for (const m of parsed) {
     const slot = m.isFinal ? null : ko.slots[m.key];
     if (m.isFinal ? !finals.has(m.event) : !slot) { c.unknown++; continue; }
     const known = roster[m.event];
+    if (m.upper === null || m.lower === null) {   // รู้ผู้เล่นฝั่งเดียว (มือวางที่ได้ BYE / ผู้ชนะรอบก่อนที่จบแล้ว) → ลงชื่อเข้ารอบนี้
+      const nm = m.upper ?? m.lower, side = m.upper !== null ? "p1" : "p2";
+      const hn = foldHash(nm);
+      if (!known || !known.has(hn)) { if (PLACEHOLDER.test(nm)) c.waiting++; else c.unrecognized++; continue; }
+      const e = knockout?.[m.key] || {};
+      const e1 = e.p1 ? foldHash(e.p1) : null, e2 = e.p2 ? foldHash(e.p2) : null;
+      if (e1 === hn || e2 === hn) { c.halfSame++; continue; }
+      const patch = {};
+      if (!e1 && !e2) { patch[side] = cleanName(nm); if (slot) Object.assign(patch, { date: slot.date, time: slot.time, no: slot.no }); }
+      else if (e1 && e2) { c.pairMismatch++; continue; }          // ช่องเต็มด้วยคนอื่น — ไม่แตะ
+      else patch[e1 ? "p2" : "p1"] = cleanName(nm);              // อีกฝั่งมีคนลงไว้แล้ว → ใส่ฝั่งที่ว่าง
+      c.advanced++;
+      writes[m.key] = patch;
+      continue;
+    }
     const hu = foldHash(m.upper), hl = foldHash(m.lower);
     if (!known || !known.has(hu) || !known.has(hl)) {
       if (PLACEHOLDER.test(m.upper) || PLACEHOLDER.test(m.lower)) c.waiting++; else c.unrecognized++;
@@ -140,8 +155,8 @@ export async function syncBrackets({ fb, parsed, ko = { slots: {}, finals: [] },
     parsed: kc.considered + o2.matches.length,
     wouldWrite: keys.length, written: write ? keys.length : 0,
     writtenKo: write ? keys.filter((x) => !isDbl(x)).length : 0, writtenDbl: write ? keys.filter(isDbl).length : 0,
-    pairsCreated: write ? kc.created : 0, pairsWould: kc.created, pairsFilled: kc.filled,
-    same: kc.same + dc.same, conflicts: [...kc.conflicts, ...dc.conflicts].slice(0, 20),
+    pairsCreated: write ? kc.created : 0, pairsWould: kc.created, pairsFilled: kc.filled, advanced: write ? kc.advanced : 0, advancedWould: kc.advanced,
+    same: kc.same + kc.halfSame + dc.same, conflicts: [...kc.conflicts, ...dc.conflicts].slice(0, 20),
     waiting: kc.waiting, unrecognized: kc.unrecognized, pairMismatch: kc.pairMismatch + o2.pairMismatch, unknown: kc.unknown + o2.unknown,
     skippedSheets: parsed.skipped.slice(0, 20), layoutConflicts: parsed.layoutConflicts,
     writtenKeys: write ? keys : [],

@@ -26,6 +26,7 @@ export async function runSync({ fb, url, mode, index, now = () => Date.now(), do
   if (written + extra > 0) {
     const parts = [`กลุ่ม ${written}`];
     if (bracket && bracket.pairsCreated) parts.push(`ลงคู่ตัดเชือก ${bracket.pairsCreated}`);
+    if (bracket && bracket.advanced) parts.push(`เข้ารอบถัดไป/บาย ${bracket.advanced}`);
     if (bracket && bracket.writtenKo) parts.push(`ตัดเชือก ${bracket.writtenKo}`);
     if (bracket && bracket.writtenDbl) parts.push(`คู่ ${bracket.writtenDbl}`);
     await fb.put("last_audit", `ซิงก์ผลจากไฟล์ผู้จัด ${written + extra} นัด (${parts.join(" · ")}) (${new Date(now()).toISOString().slice(11, 16)} UTC)`);

@@ -250,3 +250,38 @@ test("runSync: pairings + results are written in write mode, reported in the sum
   assert.equal(f.written, 1); assert.equal(f.bracket, null); assert.match(f.bracketError, /แผ่นพัง/);
   assert.equal(fb3.data.scores["G-1"], "3-0");
 });
+
+test("BYE: the seed who got a bye is placed into the next round before the opponent is known (p2 of match 104), completed later, never overwriting others", async () => {
+  // P8: block 101 = BYE v สมศักดิ์ ค → สมศักดิ์ ค goes to round 2 (block 104, lower side). ยังไม่มีผลใดๆ
+  const s0 = koSetup({});
+  const bm = bracketMatches(readBlocks(s0.rows));
+  const half = bm.matches.filter((m) => m.partial);
+  assert.equal(half.length, 1, "only the bye seed is a certain half-pairing");
+  assert.deepEqual([half[0].upper, half[0].lower, half[0].score], [null, "สมศักดิ์ ค", null]);
+  const roster = rosterOf(ALL);
+  const fb = fakeFb({ knockout: {} });
+  const dry = await syncBrackets({ fb, parsed: s0.parsed, ko: s0.ko, roster, write: false });
+  assert.equal(dry.advancedWould, 1); assert.equal(dry.advanced, 0); assert.deepEqual(fb.data.knockout, {});
+  const w = await syncBrackets({ fb, parsed: s0.parsed, ko: s0.ko, roster, write: true });
+  const k104 = s0.key(104);
+  const e = fb.data.knockout[k104];
+  assert.deepEqual([e.p1, e.p2, e.date, e.time, e.no], [undefined, "สมศักดิ์ ค", "22 ธ.ค. 69", "16:00", s0.noOf(104)]);
+  assert.equal(w.advanced, 1);
+  assert.equal((await syncBrackets({ fb, parsed: s0.parsed, ko: s0.ko, roster, write: true })).written, 0, "rerun is a no-op");
+  // ผลรอบแรกออก: สมชาย ก ชนะ 100 → คู่ 104 ครบ ระบบเติมฝั่ง p1 ให้ (สมศักดิ์ ค ที่ลงไว้ยังเป็น p2)
+  const s1 = koSetup({ 100: [3, 1] });
+  await syncBrackets({ fb, parsed: s1.parsed, ko: s1.ko, roster, write: true });
+  assert.deepEqual([fb.data.knockout[k104].p1, fb.data.knockout[k104].p2], ["สมชาย ก", "สมศักดิ์ ค"]);
+  // ช่องว่างฝั่งตรงข้ามถูกคนอื่นลงไว้ด้วยมือ → ใส่ฝั่งที่ว่าง ; ทั้งสองฝั่งมีคนอื่น → ไม่แตะ ; ชื่อนอกทะเบียน → ข้าม
+  const k = s0.key(104);
+  const fb2 = fakeFb({ knockout: { [k]: { p1: "สมปอง ง" } } });
+  await syncBrackets({ fb, parsed: s0.parsed, ko: s0.ko, roster, write: false });
+  await syncBrackets({ fb: fb2, parsed: s0.parsed, ko: s0.ko, roster, write: true });
+  assert.deepEqual([fb2.data.knockout[k].p1, fb2.data.knockout[k].p2], ["สมปอง ง", "สมศักดิ์ ค"]);
+  const fb3 = fakeFb({ knockout: { [k]: { p1: "สมปอง ง", p2: "สมคิด จ" } } });
+  const r3 = await syncBrackets({ fb: fb3, parsed: s0.parsed, ko: s0.ko, roster, write: true });
+  assert.deepEqual(fb3.data.knockout[k], { p1: "สมปอง ง", p2: "สมคิด จ" }); assert.equal(r3.pairMismatch, 1);
+  const fb4 = fakeFb({ knockout: {} });
+  const r4 = await syncBrackets({ fb: fb4, parsed: s0.parsed, ko: s0.ko, roster: rosterOf(ALL.filter((n) => n !== "สมศักดิ์ ค")), write: true });
+  assert.equal(r4.unrecognized >= 1, true); assert.equal(fb4.data.knockout[k], undefined);
+});

@@ -107,8 +107,17 @@ export function bracketMatches(blocks) {
   const matches = [];
   let conflicts = 0;   // นัดที่ชื่อในแถวของนัดเองไม่ตรงกับที่ไล่ผู้ชนะมา (รูปแบบแผ่นไม่ตรงที่คาด) — ข้าม ไม่เดา
   const same = (x, y) => normalizeName(x) === normalizeName(y);
-  const play = (b, upper, lower, isFinal) => {
+  // later=true: นัดรอบหลัง (ผู้เล่นมาจากการไล่ผู้ชนะ) — ถ้ารู้ผู้เล่นฝั่งเดียว (เช่น มือวางที่ได้ BYE) ส่งออกเป็นนัด partial ให้ลงชื่อเข้ารอบนี้ไว้ก่อน
+  const play = (b, upper, lower, isFinal, later) => {
     const w = winnerOf(b, upper, lower);
+    if (later && (upper === null) !== (lower === null)) {
+      const nm = upper ?? lower;
+      if (nm && !isBye(nm)) {
+        const own = upper !== null ? b.n1 : b.n2;
+        if (own && !same(own, nm)) conflicts++;
+        else matches.push({ no: b.no, day: b.day, isFinal, upper, lower, score: null, partial: true });
+      }
+    }
     if (upper && lower && !isBye(upper) && !isBye(lower)) {
       if ((b.n1 && !same(b.n1, upper)) || (b.n2 && !same(b.n2, lower))) conflicts++;
       else matches.push({ no: b.no, day: b.day, isFinal, upper, lower, score: isFinished(b.a, b.b) ? `${b.a}-${b.b}` : null });
@@ -122,13 +131,13 @@ export function bracketMatches(blocks) {
       const winners = round.map((b, j) => {
         const upper = ri === 0 ? (b.n1 || null) : prev[2 * j];
         const lower = ri === 0 ? (b.n2 || null) : prev[2 * j + 1];
-        return play(b, upper, lower, !lay.final && ri === rounds.length - 1 && round.length === 1);
+        return play(b, upper, lower, !lay.final && ri === rounds.length - 1 && round.length === 1, ri > 0);
       });
       prev = winners;
     });
     tops.push(prev.length === 1 ? prev[0] : null);
   }
-  if (lay.final) play(lay.final, tops[0], tops[1], true);
+  if (lay.final) play(lay.final, tops[0], tops[1], true, true);
   return { ok: true, matches, conflicts };
 }
 
