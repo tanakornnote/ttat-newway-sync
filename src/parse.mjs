@@ -5,8 +5,19 @@
 // score เป็นมุมมองผู้เล่นคนที่ 1 ตามไฟล์ (orient.mjs จะกลับด้านให้ตรงกับนัดในระบบ)
 const COL = { no: 2, event: 3, round: 4, group: 5, p1: 7, res1: 9, res2: 13, p2: 14 };
 
+const isWo = (v) => typeof v === "string" && /^w\/?o\.?$/i.test(v.trim());
+
+export function normalizeScore(a, b) {
+  if (Number.isInteger(a) && Number.isInteger(b) && ((a === 3 && b >= 0 && b <= 2) || (b === 3 && a >= 0 && a <= 2))) {
+    return [a, b];
+  }
+  if (a === 3 && isWo(b)) return [3, 0];
+  if (b === 3 && isWo(a)) return [0, 3];
+  return null;
+}
+
 export function isFinished(a, b) {
-  return Number.isInteger(a) && Number.isInteger(b) && ((a === 3 && b >= 0 && b <= 2) || (b === 3 && a >= 0 && a <= 2));
+  return normalizeScore(a, b) !== null;
 }
 
 export function parseScheduleRows(rows) {
@@ -16,9 +27,9 @@ export function parseScheduleRows(rows) {
     if (!inTable) { if (String(r[0]).trim() === "Date" && String(r[2]).trim().startsWith("No")) inTable = true; continue; }
     const no = r[COL.no], event = String(r[COL.event] ?? "").trim(), group = r[COL.group];
     if (typeof no !== "number" || !event || typeof group !== "number" || !/^R:\d+$/.test(String(r[COL.round]).trim())) continue;
-    const a = r[COL.res1], b = r[COL.res2];
-    if (!isFinished(a, b)) continue;
-    out.push({ key: `${event}-G${group}-M${no}`, score: `${a}-${b}`, p1: String(r[COL.p1] ?? ""), p2: String(r[COL.p2] ?? "") });
+    const sc = normalizeScore(r[COL.res1], r[COL.res2]);
+    if (!sc) continue;
+    out.push({ key: `${event}-G${group}-M${no}`, score: `${sc[0]}-${sc[1]}`, p1: String(r[COL.p1] ?? ""), p2: String(r[COL.p2] ?? "") });
   }
   return out;
 }

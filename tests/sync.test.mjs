@@ -190,3 +190,21 @@ test("orient: same order keeps the score, swapped order flips it, unknown names 
   assert.deepEqual(orientMatches([{ key: "K1", score: "3-1" }], index).matches, [{ key: "K1", score: "3-1" }]);
 });
 
+test("parse: walkovers (3 vs w/o or wo) normalize to 3-0 / 0-3, double w/o is skipped", () => {
+  const mk = (no, a, b) => ["21/12/69", "9:00", no, "B17", "R:1", 6, 1, "ก", "T1", a, "", "-", "", b, "ข", "T2"];
+  const rows = [
+    ["Date", "Time", "No.", "Event", "Round", "Group"],
+    mk(1, 3, "w/o"),
+    mk(2, 3, "wo"),
+    mk(3, "W/O", 3),
+    mk(4, "w/o", "w/o"),
+    mk(5, 0, 1),
+  ];
+  const ms = parseScheduleRows(rows);
+  assert.deepEqual(ms.map((m) => [m.key, m.score]), [
+    ["B17-G6-M1", "3-0"],
+    ["B17-G6-M2", "3-0"],
+    ["B17-G6-M3", "0-3"],
+  ]);
+});
+

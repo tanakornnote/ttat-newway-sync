@@ -3,7 +3,7 @@
 //   A = เลขนัดในแผ่น, B = วัน (เลขวันที่ของ Excel), C = เลขคู่ตามตารางแข่ง, F = ลำดับในสาย (เฉพาะรอบแรก),
 //   G = ชื่อ (เฉพาะรอบแรก; รอบถัดไปไม่มีชื่อ ต้องไล่จากผู้ชนะรอบก่อน), W/X = เซ็ตของผู้เล่นบน/ล่าง
 // ไม่เก็บ/ไม่พิมพ์ชื่อใด ๆ ลงที่อื่น (repo สาธารณะ); ชื่อใช้เทียบด้วยแฮชใน orient เท่านั้น
-import { isFinished } from "./parse.mjs";
+import { normalizeScore } from "./parse.mjs";
 import { createHash } from "node:crypto";
 import { normalizeName } from "./names.mjs";
 
@@ -82,8 +82,9 @@ function winnerOf(b, upper, lower) {
   if (upper === null || lower === null) return null;
   if (isBye(upper)) return isBye(lower) ? null : lower;
   if (isBye(lower)) return upper;
-  if (!isFinished(b.a, b.b)) return null;
-  return b.a > b.b ? upper : lower;
+  const sc = normalizeScore(b.a, b.b);
+  if (!sc) return null;
+  return sc[0] > sc[1] ? upper : lower;
 }
 
 // ชื่อที่ผ่านการทำความสะอาดก่อนเขียนลงระบบ: ตัดอักขระความกว้างศูนย์ (พบในไฟล์ผู้จัด) และช่องว่างซ้ำ — แอปเทียบชื่อด้วย koFold ซึ่งไม่ตัดอักขระพวกนี้
@@ -120,24 +121,34 @@ export function bracketMatches(blocks) {
     }
     if (upper && lower && !isBye(upper) && !isBye(lower)) {
       if ((b.n1 && !same(b.n1, upper)) || (b.n2 && !same(b.n2, lower))) conflicts++;
-      else matches.push({ no: b.no, day: b.day, isFinal, upper, lower, score: isFinished(b.a, b.b) ? `${b.a}-${b.b}` : null });
+      else {
+        const sc = normalizeScore(b.a, b.b);
+        matches.push({ no: b.no, day: b.day, isFinal, upper, lower, score: sc ? `${sc[0]}-${sc[1]}` : null });
+      }
     }
-    return w;
+    return { w, u: upper, l: lower };
+  };
+  // ถ้านัดก่อนหน้ายังไม่มีผลครบ 3 เซต (เช่น ถอนตัวกลางเกม/ผู้จัดกรอกตก) แต่แถวรอบถัดไปใส่ชื่อที่เป็น 1 ใน 2 ผู้เล่นของนัดก่อนหน้าไว้ชัดเจนแล้ว ให้รับชื่อนั้นไปต่อได้
+  const pickSide = (feed, own) => {
+    if (!feed) return null;
+    if (feed.w !== null) return feed.w;
+    if (own && !isBye(own) && ((feed.u && same(own, feed.u)) || (feed.l && same(own, feed.l)))) return own;
+    return null;
   };
   const tops = [];
   for (const rounds of lay.panels) {
     let prev = null;
     rounds.forEach((round, ri) => {
       const winners = round.map((b, j) => {
-        const upper = ri === 0 ? (b.n1 || null) : prev[2 * j];
-        const lower = ri === 0 ? (b.n2 || null) : prev[2 * j + 1];
+        const upper = ri === 0 ? (b.n1 || null) : pickSide(prev[2 * j], b.n1);
+        const lower = ri === 0 ? (b.n2 || null) : pickSide(prev[2 * j + 1], b.n2);
         return play(b, upper, lower, !lay.final && ri === rounds.length - 1 && round.length === 1, ri > 0);
       });
       prev = winners;
     });
     tops.push(prev.length === 1 ? prev[0] : null);
   }
-  if (lay.final) play(lay.final, tops[0], tops[1], true, true);
+  if (lay.final) play(lay.final, pickSide(tops[0], lay.final.n1), pickSide(tops[1], lay.final.n2), true, true);
   return { ok: true, matches, conflicts };
 }
 

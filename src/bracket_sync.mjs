@@ -7,7 +7,7 @@
 //   คู่:   อ่านแผ่นประเภทคู่ → ชื่อคู่ "ก : ข" → แฮชของคู่ (เรียงชื่อ) → จับกับ data/dbl.json → กุญแจ DBL-{คู่}-{เลขคู่} ของทั้งสองคู่
 // ทุกกรณีที่ไม่แน่ใจ = ข้ามและนับรายงาน ไม่เดา; ไม่เขียนทับคู่หรือผลที่มีอยู่แล้ว; รายงานมีแต่ตัวเลขและกุญแจ ไม่มีชื่อ
 import { readBlocks, layoutBrackets, bracketMatches, pairHash, foldHash, cleanName } from "./bracket.mjs";
-import { isFinished } from "./parse.mjs";
+import { normalizeScore } from "./parse.mjs";
 
 const KO_SHEET = /^(B9|G9|B11|G11|B13|G13|B15|G15|B17|G17|B19|G19|MS|WS) (F|1 ST|QF \d ST)$/;
 export const DBL_SHEETS = { "BD12-15": "BD1215", "GD12-15": "GD1215", "BD16-19": "BD1619", "GD16-19": "GD1619", MD: "MD", WD: "WD", XD: "XD", BD11: "BD11", GD11: "GD11" };
@@ -36,8 +36,9 @@ export function parseBrackets(workbook, sheetToRows) {
       // ประเภทคู่สายเดี่ยว 1 รอบ (เช่น WD, GD12-15, GD16-19): ทั้งแผ่นเข้า planKo โดยตรง
       const dblBlocks = lay && lay.panels.length >= 2 ? lay.panels.slice(0, -1).flat() : (lay && lay.panels.length === 1 ? [] : blocks);
       for (const b of dblBlocks) {
-        if (b.no === null || b.day === null || !b.n1 || !b.n2 || /^BYE$/i.test(b.n1) || /^BYE$/i.test(b.n2) || !isFinished(b.a, b.b)) continue;
-        dbl.push({ event: code, no: b.no, day: b.day, upper: b.n1, lower: b.n2, a: b.a, b: b.b });
+        const sc = normalizeScore(b.a, b.b);
+        if (b.no === null || b.day === null || !b.n1 || !b.n2 || /^BYE$/i.test(b.n1) || /^BYE$/i.test(b.n2) || !sc) continue;
+        dbl.push({ event: code, no: b.no, day: b.day, upper: b.n1, lower: b.n2, a: sc[0], b: sc[1] });
       }
       if (lay && lay.panels.length >= 1) {
         const mainBlocks = lay.panels.length >= 2 ? lay.panels[lay.panels.length - 1].flat() : blocks;

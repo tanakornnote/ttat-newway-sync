@@ -327,3 +327,24 @@ test("single-panel open-roster doubles (e.g. WD, GD12-15, GD16-19): blank sheet 
   ], ko, emptyRoster, {});
   assert.deepEqual([bad.counters.waiting, bad.counters.unrecognized, Object.keys(bad.writes).length], [1, 1, 0]);
 });
+
+test("retired/incomplete feeder score (e.g. 1-2): later round accepts own-row name if it matches one of the feeder's actual players, still rejects unrelated names", () => {
+  // 100: สมชาย v สมหมาย 1-2 (ไม่ครบ 3 เซต) ; 101: BYE v สมศักดิ์
+  // รอบสอง 104: แถวของไฟล์ใส่ สมหมาย ข (หนึ่งในผู้เล่นคู่ 100) พบ สมศักดิ์ ค ผล 1-3 -> ต้องอ่านคู่ 104 ได้และส่ง สมศักดิ์ เข้ารอบชิง
+  const rows = bracketRows({ players: ["สมชาย ก", "สมหมาย ข", "BYE", "สมศักดิ์ ค"], results: { 100: [1, 2], 102: [1, 3] }, noBase: 185 });
+  const r102 = rows.findIndex((x) => x[0] === 102);
+  rows[r102][6] = "สมหมาย ข";
+  rows[r102 + 1][6] = "สมศักดิ์ ค";
+  const r = bracketMatches(readBlocks(rows));
+  assert.equal(r.ok, true);
+  const m102 = r.matches.find((m) => m.isFinal);
+  assert.ok(m102, "later round recovered from feeder player name");
+  assert.deepEqual([m102.upper, m102.lower, m102.score], ["สมหมาย ข", "สมศักดิ์ ค", "1-3"]);
+
+  // ถ้าแถวรอบถัดไปใส่ชื่อคนนอกที่ไม่ใช่ผู้เล่นคู่ 100 -> ไม่รับ
+  const bad = rows.map((x) => x.slice());
+  bad[r102][6] = "คนนอก ไม่เกี่ยว";
+  const rb = bracketMatches(readBlocks(bad));
+  const mBad = rb.matches.find((m) => m.isFinal && m.upper && m.lower);
+  assert.equal(mBad, undefined, "unrelated name is never trusted");
+});
