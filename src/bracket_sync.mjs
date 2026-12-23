@@ -31,16 +31,17 @@ export function parseBrackets(workbook, sheetToRows) {
     const code = DBL_SHEETS[name];
     if (code) {
       const blocks = readBlocks(sheetToRows(workbook.Sheets[name]));
-      // ประเภทคู่รอบแบ่งกลุ่ม: ใช้ชื่อในแถวของนัดเอง (สูตรของผู้จัดเติมให้เมื่อรู้คู่แล้ว) — ไม่มีชื่อ/นัดยังไม่จบ = ข้าม
-      for (const b of blocks) {
+      const lay = layoutBrackets(blocks);
+      // ประเภทคู่ 2 รอบ (เช่น BD12-15, MD, XD): รอบแรก (panel ก่อนสุดท้าย) เข้า orientDbl ; รอบสอง (panel สุดท้าย) เข้า planKo
+      // ประเภทคู่สายเดี่ยว 1 รอบ (เช่น WD, GD12-15, GD16-19): ทั้งแผ่นเข้า planKo โดยตรง
+      const dblBlocks = lay && lay.panels.length >= 2 ? lay.panels.slice(0, -1).flat() : (lay && lay.panels.length === 1 ? [] : blocks);
+      for (const b of dblBlocks) {
         if (b.no === null || b.day === null || !b.n1 || !b.n2 || /^BYE$/i.test(b.n1) || /^BYE$/i.test(b.n2) || !isFinished(b.a, b.b)) continue;
         dbl.push({ event: code, no: b.no, day: b.day, upper: b.n1, lower: b.n2, a: b.a, b: b.b });
       }
-      // ประเภทคู่รอบสอง (สายหลัก): อยู่เป็น panel สุดท้ายของแผ่น — ส่งเข้าสายตัดเชือก (planKo) เช่นเดียวกับเดี่ยว
-      const lay = layoutBrackets(blocks);
-      if (lay && lay.panels.length >= 2) {
-        const stage2 = lay.panels[lay.panels.length - 1].flat();
-        const r2 = bracketMatches(stage2);
+      if (lay && lay.panels.length >= 1) {
+        const mainBlocks = lay.panels.length >= 2 ? lay.panels[lay.panels.length - 1].flat() : blocks;
+        const r2 = bracketMatches(mainBlocks);
         if (r2.ok) {
           layoutConflicts += r2.conflicts;
           for (const m of r2.matches) {
@@ -56,7 +57,15 @@ export function parseBrackets(workbook, sheetToRows) {
 
 const flip = (score) => score.split("-").reverse().join("-");
 // ข้อความแทนชื่อที่ผู้จัดใส่ไว้ก่อนรู้ผู้เล่น (เช่น "ที่ 1 กลุ่ม 1 - 23", "RANK1")
-const PLACEHOLDER = /กลุ่ม|RANK|ผู้ชนะ|winner|^[-\s]*$/i;
+const PLACEHOLDER = /กลุ่ม|RANK|ผู้ชนะ|winner|รอประกาศ|^[-\s]*$/i;
+const DBL_CODES = new Set(Object.values(DBL_SHEETS));
+// ประเภทคู่สายเดี่ยวที่ยังไม่ได้ลงคู่ล่วงหน้า (roster[ev] ว่าง เช่น WD, GD1215, GD1619):
+// ยอมรับเฉพาะข้อความรูปแบบ "ชื่อ1 : ชื่อ2" ที่ไม่ใช่ข้อความแทน/BYE/ตัวเลข เพื่อซิงก์ได้ทันทีเมื่อผู้จัดเติมชื่อลง Excel
+const isOpenDoublesPair = (nm) => {
+  if (PLACEHOLDER.test(nm)) return false;
+  const parts = String(nm || "").split(":").map((s) => cleanName(s)).filter(Boolean);
+  return parts.length === 2 && parts.every((p) => p.length >= 2 && !PLACEHOLDER.test(p) && !/^BYE$/i.test(p) && !/^\d+$/.test(p));
+};
 
 // วางแผนสายตัดเชือกเดี่ยว: คืน { writes: { กุญแจ: { p1?, p2?, date?, time?, no?, score? } }, counters }
 //   ko = { slots, finals } จาก data/ko.json ; roster = { รุ่น: Set(แฮชชื่อ) } ; knockout = ค่าปัจจุบันใน Firebase
@@ -78,10 +87,12 @@ export function planKo(parsed, ko, roster, knockout) {
     const slot = m.isFinal ? null : ko.slots[m.key];
     if (m.isFinal ? !finals.has(m.event) : !slot) { c.unknown++; continue; }
     const known = roster[m.event];
+    const openDbl = DBL_CODES.has(m.event) && (!known || known.size === 0);
+    const isKnown = (nm) => openDbl ? isOpenDoublesPair(nm) : !!(known && known.has(foldHash(nm)));
     if (m.upper === null || m.lower === null) {   // รู้ผู้เล่นฝั่งเดียว (มือวางที่ได้ BYE / ผู้ชนะรอบก่อนที่จบแล้ว) → ลงชื่อเข้ารอบนี้
       const nm = m.upper ?? m.lower, side = m.upper !== null ? "p1" : "p2";
       const hn = foldHash(nm);
-      if (!known || !known.has(hn)) { if (PLACEHOLDER.test(nm)) c.waiting++; else c.unrecognized++; continue; }
+      if (!isKnown(nm)) { if (PLACEHOLDER.test(nm)) c.waiting++; else c.unrecognized++; continue; }
       const e = knockout?.[m.key] || {};
       const e1 = e.p1 ? foldHash(e.p1) : null, e2 = e.p2 ? foldHash(e.p2) : null;
       if (e1 === hn || e2 === hn) { c.halfSame++; continue; }
@@ -94,7 +105,7 @@ export function planKo(parsed, ko, roster, knockout) {
       continue;
     }
     const hu = foldHash(m.upper), hl = foldHash(m.lower);
-    if (!known || !known.has(hu) || !known.has(hl)) {
+    if (!isKnown(m.upper) || !isKnown(m.lower)) {
       if (PLACEHOLDER.test(m.upper) || PLACEHOLDER.test(m.lower)) c.waiting++; else c.unrecognized++;
       continue;
     }

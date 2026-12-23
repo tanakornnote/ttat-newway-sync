@@ -289,3 +289,41 @@ test("BYE: the seed who got a bye is placed into the next round before the oppon
   const r4 = await syncBrackets({ fb: fb4, parsed: s0.parsed, ko: s0.ko, roster: rosterOf(ALL.filter((n) => n !== "สมศักดิ์ ค")), write: true });
   assert.equal(r4.unrecognized >= 1, true); assert.equal(fb4.data.knockout[k], undefined);
 });
+
+test("single-panel open-roster doubles (e.g. WD, GD12-15, GD16-19): blank sheet is a no-op; once names arrive, pairs, BYEs and scores sync without a pre-built pair roster", async () => {
+  const wdBlank = bracketRows({ players: ["", "BYE", "", ""], noBase: 86 });
+  const ko = {
+    slots: {
+      "WD-22-86": { date: "27 ธ.ค. 69", time: "11:30", no: 86 },
+      "WD-22-87": { date: "27 ธ.ค. 69", time: "13:25", no: 87 },
+    },
+    finals: ["WD"],
+  };
+  const emptyRoster = { WD: new Set() };
+  const pBlank = parseBrackets(mkWb({ WD: wdBlank }), (ws) => ws._rows);
+  assert.deepEqual([pBlank.ko.length, pBlank.dbl.length], [0, 0], "blank WD sheet produces zero matches and zero dbl noise");
+
+  // เมื่อผู้จัดกรอกชื่อคู่ลงแผ่น WD (รูปแบบ "ก : ข" พร้อม BYE และผล)
+  const wdFilled = bracketRows({
+    players: ["สมหญิง ก : สมใจ ข", "BYE", "สมศรี ค : สมฤดี ง", "สมพร จ : สมปอง ฉ"],
+    results: { 101: [3, 1], 102: [3, 2] },
+    noBase: 86,
+  });
+  const pFilled = parseBrackets(mkWb({ WD: wdFilled }), (ws) => ws._rows);
+  assert.equal(pFilled.dbl.length, 0, "single-panel doubles goes to ko, not dbl");
+  const fb = fakeFb({ knockout: {} });
+  const r = await syncBrackets({ fb, parsed: pFilled, ko, roster: emptyRoster, write: true });
+  assert.equal(r.unrecognized, 0);
+  assert.equal(fb.data.knockout["WD-22-86"].p1, "สมศรี ค : สมฤดี ง");
+  assert.equal(fb.data.knockout["WD-22-86"].score, "3-1");
+  assert.equal(fb.data.knockout["WD-final"].p1, "สมหญิง ก : สมใจ ข", "BYE seed advanced into final");
+  assert.equal(fb.data.knockout["WD-final"].p2, "สมศรี ค : สมฤดี ง");
+  assert.equal(fb.data.knockout["WD-final"].score, "3-2");
+
+  // ข้อความที่ไม่ใช่คู่ "ก : ข" (เช่น ชื่อเดี่ยวหรือข้อความแทน) ยังถูกปฏิเสธ
+  const bad = planKo([
+    { key: "WD-22-86", event: "WD", isFinal: false, upper: "รอประกาศ", lower: "สมหญิง ก : สมใจ ข", score: null },
+    { key: "WD-22-86", event: "WD", isFinal: false, upper: "ชื่อเดียวไม่มีคู่", lower: "สมหญิง ก : สมใจ ข", score: null },
+  ], ko, emptyRoster, {});
+  assert.deepEqual([bad.counters.waiting, bad.counters.unrecognized, Object.keys(bad.writes).length], [1, 1, 0]);
+});
