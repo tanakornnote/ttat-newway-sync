@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 
 export function normalizeName(s) {
-  return String(s ?? "").normalize("NFC").replace(/[\s\u200b-\u200d\ufeff]+/g, "").replace(/ำ/g, "า").toLowerCase();
+  return String(s ?? "").normalize("NFC").replace(/\u0e4d\u0e32/g, "\u0e33").replace(/[\s\u200b-\u200d\ufeff]+/g, "").replace(/ำ/g, "า").toLowerCase();
 }
 export function nameHash(s) {
   return createHash("sha256").update(normalizeName(s), "utf8").digest("hex").slice(0, 8);

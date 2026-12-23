@@ -281,6 +281,10 @@ test("BYE: the seed who got a bye is placed into the next round before the oppon
   const fb3 = fakeFb({ knockout: { [k]: { p1: "สมปอง ง", p2: "สมคิด จ" } } });
   const r3 = await syncBrackets({ fb: fb3, parsed: s0.parsed, ko: s0.ko, roster, write: true });
   assert.deepEqual(fb3.data.knockout[k], { p1: "สมปอง ง", p2: "สมคิด จ" }); assert.equal(r3.pairMismatch, 1);
+  assert.equal(r3.pairMismatches.length, 1);
+  assert.equal(r3.pairMismatches[0].key, k);
+  assert.equal(r3.pairMismatches[0].fileH2, foldHash("สมศักดิ์ ค"));
+  assert.ok(!/สมปอง|สมคิด|สมศักดิ์/.test(JSON.stringify(r3.pairMismatches)), "no names in pairMismatches");
   const fb4 = fakeFb({ knockout: {} });
   const r4 = await syncBrackets({ fb: fb4, parsed: s0.parsed, ko: s0.ko, roster: rosterOf(ALL.filter((n) => n !== "สมศักดิ์ ค")), write: true });
   assert.equal(r4.unrecognized >= 1, true); assert.equal(fb4.data.knockout[k], undefined);

@@ -167,14 +167,15 @@ test("parse: rows above the header, non-schedule rows and knockout-style rounds 
   assert.deepEqual(parseScheduleRows(rows), []);
 });
 
-test("names: hash folds spaces, zero-width chars and ำ/า", () => {
+test("names: hash folds spaces, zero-width chars, ำ/า and decomposed ํ+า (U+0E4D+U+0E32)", () => {
   assert.equal(nameHash("ปิ ญชาน์"), nameHash("ปิญชาน์"));
   assert.equal(nameHash("กำลัง"), nameHash("กาลัง"));
+  assert.equal(nameHash("หลำวิไล"), nameHash("หล\u0e4d\u0e32วิไล"));
   assert.equal(nameHash("A\u200bB"), nameHash("ab"));
   assert.notEqual(nameHash("ก"), nameHash("ข"));
 });
 
-test("orient: same order keeps the score, swapped order flips it, unknown names are skipped", () => {
+test("orient: same order keeps the score, swapped order flips it, unknown names are skipped with oriented hint", () => {
   const index = new Map([["K1", { h1: nameHash("ก"), h2: nameHash("ข") }]]);
   const r1 = orientMatches([{ key: "K1", score: "3-1", p1: "ก", p2: "ข" }], index);
   assert.deepEqual(r1.matches, [{ key: "K1", score: "3-1" }]);
@@ -183,6 +184,9 @@ test("orient: same order keeps the score, swapped order flips it, unknown names 
   const r3 = orientMatches([{ key: "K1", score: "3-1", p1: "ก", p2: "ค" }], index);
   assert.deepEqual(r3.matches, []);
   assert.deepEqual(r3.nameMismatch, ["K1"]);
+  assert.deepEqual(r3.nameMismatches, [{ key: "K1", file: "3-1" }]);
+  const r4 = orientMatches([{ key: "K1", score: "3-1", p1: "ค", p2: "ก" }], index);
+  assert.deepEqual(r4.nameMismatches, [{ key: "K1", file: "1-3" }]);
   assert.deepEqual(orientMatches([{ key: "K1", score: "3-1" }], index).matches, [{ key: "K1", score: "3-1" }]);
 });
 

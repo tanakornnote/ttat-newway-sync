@@ -8,11 +8,17 @@ import { parseBrackets, syncBrackets } from "./bracket_sync.mjs";
 export async function runSync({ fb, url, mode, index, now = () => Date.now(), download = downloadWorkbookBuffer, readWorkbook, parse = parseWorkbook, ko = { slots: {}, finals: [] }, roster = {}, dblIndex = new Map(), parseBr = parseBrackets }) {
   const startedAt = now();
   const { buffer, name } = await download(url);
-  const XLSX = (await import("xlsx")).default;
-  const workbook = readWorkbook ? readWorkbook(buffer) : XLSX.read(buffer, { type: "buffer", cellDates: false });
-  const sheetToRows = (ws) => XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: true });
+  let workbook, sheetToRows;
+  if (readWorkbook) {
+    workbook = readWorkbook(buffer);
+    sheetToRows = (ws) => (Array.isArray(ws) ? ws : []);
+  } else {
+    const XLSX = (await import("xlsx")).default;
+    workbook = XLSX.read(buffer, { type: "buffer", cellDates: false });
+    sheetToRows = (ws) => XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: true });
+  }
   const { matches: raw, report } = parse(workbook, sheetToRows);
-  const { matches, nameMismatch } = orientMatches(raw, index);
+  const { matches, nameMismatch, nameMismatches } = orientMatches(raw, index);
   const scores = (await fb.get("scores")) || {};
   const plan = planWrites(matches, scores, new Set(index.keys()));
   const written = mode === "write" ? Object.keys(plan.writes).length : 0;
@@ -42,6 +48,7 @@ export async function runSync({ fb, url, mode, index, now = () => Date.now(), do
     conflicts: plan.conflicts.slice(0, 20),
     unknown: plan.unknown.slice(0, 20),
     nameMismatch: nameMismatch.slice(0, 20),
+    nameMismatches: (nameMismatches || []).slice(0, 20),
     invalid: plan.invalid.slice(0, 20),
     sheets: report.sheets.slice(0, 80),
     bracket,
