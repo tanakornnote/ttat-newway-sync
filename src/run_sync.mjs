@@ -2,7 +2,7 @@
 import { downloadWorkbookBuffer } from "./fetch_xlsx.mjs";
 import { parseWorkbook } from "./parse.mjs";
 import { planWrites } from "./plan.mjs";
-import { orientMatches } from "./orient.mjs";
+import { orientMatches, orientIncomplete } from "./orient.mjs";
 import { parseBrackets, syncBrackets } from "./bracket_sync.mjs";
 
 export async function runSync({ fb, url, mode, index, now = () => Date.now(), download = downloadWorkbookBuffer, readWorkbook, parse = parseWorkbook, ko = { slots: {}, finals: [] }, roster = {}, dblIndex = new Map(), parseBr = parseBrackets }) {
@@ -17,10 +17,11 @@ export async function runSync({ fb, url, mode, index, now = () => Date.now(), do
     workbook = XLSX.read(buffer, { type: "buffer", cellDates: false });
     sheetToRows = (ws) => XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: true });
   }
-  const { matches: raw, report } = parse(workbook, sheetToRows);
+  const { matches: raw, incomplete: rawInc = [], report } = parse(workbook, sheetToRows, { nowMs: startedAt });
   const { matches, nameMismatch, nameMismatches } = orientMatches(raw, index);
   const scores = (await fb.get("scores")) || {};
   const plan = planWrites(matches, scores, new Set(index.keys()));
+  const incomplete = orientIncomplete(rawInc, index).filter((x) => scores[x.key] === undefined || scores[x.key] === null || scores[x.key] === "");
   const written = mode === "write" ? Object.keys(plan.writes).length : 0;
   if (written > 0) await fb.patch("scores", plan.writes);
   // สายตัดเชือกเดี่ยว + ประเภทคู่ (ล้มเหลวส่วนนี้ไม่ทำให้ผลรอบกลุ่มที่เขียนไปแล้วเสียหาย — บันทึกเป็นข้อผิดพลาดแยก)
@@ -46,6 +47,7 @@ export async function runSync({ fb, url, mode, index, now = () => Date.now(), do
     written,
     same: plan.same.length,
     conflicts: plan.conflicts.slice(0, 20),
+    incomplete: incomplete.slice(0, 30),
     unknown: plan.unknown.slice(0, 20),
     nameMismatch: nameMismatch.slice(0, 20),
     nameMismatches: (nameMismatches || []).slice(0, 20),

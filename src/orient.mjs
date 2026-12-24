@@ -24,3 +24,20 @@ export function orientMatches(matches, index) {
   }
   return { matches: out, nameMismatch, nameMismatches };
 }
+
+// จัดทิศทางสกอร์ไม่ครบ (เช่น 0-1, 2-1, w/o-w/o) ให้ตรงกับลำดับผู้เล่นในแอป — คืนเฉพาะ { key, file } ไม่มีชื่อ
+export function orientIncomplete(items, index) {
+  const flip = (s) => /^\d+-\d+$/.test(String(s)) ? String(s).split("-").reverse().join("-") : String(s);
+  const out = [];
+  for (const m of (items || [])) {
+    const ent = index.get(m.key);
+    if (!ent) continue;
+    let file = m.file;
+    if (m.p1 !== undefined && ent.h1) {
+      const a = nameHash(m.p1), b = nameHash(m.p2);
+      if ((a === ent.h2 && b === ent.h1) || (a !== ent.h1 && b !== ent.h2 && (a === ent.h2 || b === ent.h1))) file = flip(file);
+    }
+    out.push({ key: m.key, file });
+  }
+  return out;
+}

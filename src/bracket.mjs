@@ -3,7 +3,7 @@
 //   A = เลขนัดในแผ่น, B = วัน (เลขวันที่ของ Excel), C = เลขคู่ตามตารางแข่ง, F = ลำดับในสาย (เฉพาะรอบแรก),
 //   G = ชื่อ (เฉพาะรอบแรก; รอบถัดไปไม่มีชื่อ ต้องไล่จากผู้ชนะรอบก่อน), W/X = เซ็ตของผู้เล่นบน/ล่าง
 // ไม่เก็บ/ไม่พิมพ์ชื่อใด ๆ ลงที่อื่น (repo สาธารณะ); ชื่อใช้เทียบด้วยแฮชใน orient เท่านั้น
-import { normalizeScore } from "./parse.mjs";
+import { normalizeScore, incompleteLabel } from "./parse.mjs";
 import { createHash } from "node:crypto";
 import { normalizeName } from "./names.mjs";
 
@@ -123,7 +123,8 @@ export function bracketMatches(blocks) {
       if ((b.n1 && !same(b.n1, upper)) || (b.n2 && !same(b.n2, lower))) conflicts++;
       else {
         const sc = normalizeScore(b.a, b.b);
-        matches.push({ no: b.no, day: b.day, isFinal, upper, lower, score: sc ? `${sc[0]}-${sc[1]}` : null });
+        const inc = sc ? null : incompleteLabel(b.a, b.b);
+        matches.push({ no: b.no, day: b.day, isFinal, upper, lower, score: sc ? `${sc[0]}-${sc[1]}` : null, incomplete: inc });
       }
     }
     return { w, u: upper, l: lower };

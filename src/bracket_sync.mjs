@@ -24,7 +24,7 @@ export function parseBrackets(workbook, sheetToRows) {
       layoutConflicts += r.conflicts;
       for (const m of r.matches) {
         const key = m.isFinal ? `${k[1]}-final` : (m.no !== null && m.day !== null ? `${k[1]}-${m.day}-${m.no}` : null);
-        if (key) ko.push({ key, event: k[1], isFinal: m.isFinal, upper: m.upper, lower: m.lower, score: m.score });
+        if (key) ko.push({ key, event: k[1], isFinal: m.isFinal, upper: m.upper, lower: m.lower, score: m.score, incomplete: m.incomplete || null });
       }
       continue;
     }
@@ -47,7 +47,7 @@ export function parseBrackets(workbook, sheetToRows) {
           layoutConflicts += r2.conflicts;
           for (const m of r2.matches) {
             const key = m.isFinal ? `${code}-final` : (m.no !== null && m.day !== null ? `${code}-${m.day}-${m.no}` : null);
-            if (key) ko.push({ key, event: code, isFinal: m.isFinal, upper: m.upper, lower: m.lower, score: m.score });
+            if (key) ko.push({ key, event: code, isFinal: m.isFinal, upper: m.upper, lower: m.lower, score: m.score, incomplete: m.incomplete || null });
           }
         }
       }
@@ -72,7 +72,7 @@ const isOpenDoublesPair = (nm) => {
 //   ko = { slots, finals } จาก data/ko.json ; roster = { รุ่น: Set(แฮชชื่อ) } ; knockout = ค่าปัจจุบันใน Firebase
 export function planKo(parsed, ko, roster, knockout) {
   const writes = {};
-  const c = { advanced: 0, halfSame: 0, created: 0, filled: 0, same: 0, conflicts: [], pairMismatch: 0, pairMismatches: [], waiting: 0, unrecognized: 0, unknown: 0, considered: 0 };
+  const c = { advanced: 0, halfSame: 0, created: 0, filled: 0, same: 0, conflicts: [], incomplete: [], pairMismatch: 0, pairMismatches: [], waiting: 0, unrecognized: 0, unknown: 0, considered: 0 };
   const pushMismatch = (key, e, fp1, fp2, fscore) => {
     c.pairMismatch++;
     // เก็บเฉพาะแฮชชื่อ + คะแนน (ไม่มีชื่อจริงใน sync/log — หน้าแอปเทียบแฮชกลับเป็นชื่อจากทะเบียนในเครื่องเอง)
@@ -135,6 +135,9 @@ export function planKo(parsed, ko, roster, knockout) {
       if (e.score === undefined || e.score === null || e.score === "") patch.score = score;
       else if (e.score === score) c.same++;
       else c.conflicts.push({ key: m.key, system: e.score, file: score });
+    } else if (m.incomplete && (e.score === undefined || e.score === null || e.score === "")) {
+      const file = swapped && /^\d+-\d+$/.test(m.incomplete) ? flip(m.incomplete) : m.incomplete;
+      c.incomplete.push({ key: m.key, file });
     }
     if (Object.keys(patch).length) writes[m.key] = patch;
   }
@@ -193,6 +196,7 @@ export async function syncBrackets({ fb, parsed, ko = { slots: {}, finals: [] },
     writtenKo: write ? keys.filter((x) => !isDbl(x)).length : 0, writtenDbl: write ? keys.filter(isDbl).length : 0,
     pairsCreated: write ? kc.created : 0, pairsWould: kc.created, pairsFilled: kc.filled, advanced: write ? kc.advanced : 0, advancedWould: kc.advanced,
     same: kc.same + kc.halfSame + dc.same, conflicts: [...kc.conflicts, ...dc.conflicts].slice(0, 20),
+    incomplete: kc.incomplete.slice(0, 30),
     waiting: kc.waiting, unrecognized: kc.unrecognized, pairMismatch: kc.pairMismatch + o2.pairMismatch, pairMismatches: kc.pairMismatches.slice(0, 20), unknown: kc.unknown + o2.unknown,
     skippedSheets: parsed.skipped.slice(0, 20), layoutConflicts: parsed.layoutConflicts,
     writtenKeys: write ? keys : [],

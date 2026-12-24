@@ -46,8 +46,8 @@ export function createHandler({ fb, runSync, mode = "dry-run", now = () => Date.
 function briefSummary(s) {
   const b = s.bracket || {};
   return {
-    at: s.at, mode: s.mode, parsed: s.parsed, wouldWrite: s.wouldWrite, written: s.written, same: s.same, conflicts: s.conflicts.length, sheets: s.sheets.length,
-    ko: s.bracket ? { parsed: b.parsed, wouldWrite: b.wouldWrite, written: b.written, same: b.same, conflicts: b.conflicts.length, pairs: b.pairsCreated, advanced: b.advanced, pairMismatch: b.pairMismatch, unrecognized: b.unrecognized } : null,
+    at: s.at, mode: s.mode, parsed: s.parsed, wouldWrite: s.wouldWrite, written: s.written, same: s.same, conflicts: s.conflicts.length, incomplete: (s.incomplete || []).length, sheets: s.sheets.length,
+    ko: s.bracket ? { parsed: b.parsed, wouldWrite: b.wouldWrite, written: b.written, same: b.same, conflicts: b.conflicts.length, incomplete: (b.incomplete || []).length, pairs: b.pairsCreated, advanced: b.advanced, pairMismatch: b.pairMismatch, unrecognized: b.unrecognized } : null,
     koError: s.bracketError || "",
   };
 }

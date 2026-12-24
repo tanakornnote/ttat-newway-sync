@@ -208,3 +208,35 @@ test("parse: walkovers (3 vs w/o or wo) normalize to 3-0 / 0-3, double w/o is sk
   ]);
 });
 
+test("parseWorkbook + orientIncomplete: flags double w/o, partial scores, and past-day 0-0 only (never future 0-0)", async () => {
+  const { parseWorkbook } = await import("../src/parse.mjs");
+  const { orientIncomplete } = await import("../src/orient.mjs");
+  const PAST = 46378;   // 22 Dec 2026
+  const FUT = 46382;    // 26 Dec 2026
+  const NOW = Date.parse("2026-12-24T08:00:00+07:00");
+  const mk = (day, no, a, b, p1 = "ก", p2 = "ข") => [day, "9:00", no, "B15", "R:2", 17, 1, p1, "T1", a, "", "-", "", b, p2, "T2"];
+  const rows = [
+    ["Date", "Time", "No.", "Event", "Round", "Group"],
+    mk(PAST, 77, "w/o", "w/o"),
+    mk(PAST, 129, 2, 1, "ข", "ก"),     // swapped order relative to app index -> flips to 1-2
+    mk(PAST, 92, 0, 0),                // past-day 0-0 -> flagged
+    mk(FUT, 200, 0, 0),                // future 0-0 -> NOT flagged
+  ];
+  const wb = { SheetNames: ["B15"], Sheets: { B15: rows } };
+  const parsed = parseWorkbook(wb, (s) => s, { nowMs: NOW });
+  assert.equal(parsed.matches.length, 0);
+  const idx = new Map([
+    ["B15-G17-M77", { h1: nameHash("ก"), h2: nameHash("ข") }],
+    ["B15-G17-M129", { h1: nameHash("ก"), h2: nameHash("ข") }],
+    ["B15-G17-M92", { h1: nameHash("ก"), h2: nameHash("ข") }],
+    ["B15-G17-M200", { h1: nameHash("ก"), h2: nameHash("ข") }],
+  ]);
+  const inc = orientIncomplete(parsed.incomplete, idx);
+  assert.deepEqual(inc, [
+    { key: "B15-G17-M77", file: "w/o-w/o" },
+    { key: "B15-G17-M129", file: "1-2" },
+    { key: "B15-G17-M92", file: "0-0" },
+  ]);
+  assert.ok(!/ก|ข/.test(JSON.stringify(inc)), "no names in incomplete log");
+});
+

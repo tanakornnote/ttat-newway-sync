@@ -16,6 +16,17 @@ export function normalizeScore(a, b) {
   return null;
 }
 
+// ตรวจนัดที่ยังไม่จบครบ 3 เซต แต่มีข้อมูลผิดปกติควรให้ผู้ดูแลตรวจ: w/o ทั้งคู่, สกอร์ค้าง (เช่น 0-1, 1-2, 2-1) หรือ 0-0 ที่เลยวันแข่งไปแล้ว
+export function incompleteLabel(a, b, excelSerial, nowMs) {
+  if (isWo(a) && isWo(b)) return "w/o-w/o";
+  if (Number.isInteger(a) && Number.isInteger(b) && (a > 0 || b > 0) && Math.max(a, b) < 3) return `${a}-${b}`;
+  if (a === 0 && b === 0 && typeof excelSerial === "number" && excelSerial > 40000 && excelSerial < 60000 && nowMs) {
+    const dayEndUtc = Date.UTC(1899, 11, 30) + (Math.floor(excelSerial) + 1) * 86400000 - 7 * 3600000;
+    if (nowMs > dayEndUtc) return "0-0";
+  }
+  return null;
+}
+
 export function isFinished(a, b) {
   return normalizeScore(a, b) !== null;
 }
@@ -34,13 +45,30 @@ export function parseScheduleRows(rows) {
   return out;
 }
 
-export function parseWorkbook(workbook, sheetToRows) {
+export function parseScheduleIncomplete(rows, nowMs) {
+  const out = [];
+  let inTable = false;
+  for (const r of rows) {
+    if (!inTable) { if (String(r[0]).trim() === "Date" && String(r[2]).trim().startsWith("No")) inTable = true; continue; }
+    const no = r[COL.no], event = String(r[COL.event] ?? "").trim(), group = r[COL.group];
+    if (typeof no !== "number" || !event || typeof group !== "number" || !/^R:\d+$/.test(String(r[COL.round]).trim())) continue;
+    if (normalizeScore(r[COL.res1], r[COL.res2])) continue;
+    const file = incompleteLabel(r[COL.res1], r[COL.res2], r[0], nowMs);
+    if (!file) continue;
+    out.push({ key: `${event}-G${group}-M${no}`, file, p1: String(r[COL.p1] ?? ""), p2: String(r[COL.p2] ?? "") });
+  }
+  return out;
+}
+
+export function parseWorkbook(workbook, sheetToRows, { nowMs } = {}) {
   const sheets = workbook.SheetNames.map((name) => ({ name, range: workbook.Sheets[name]?.["!ref"] || "" }));
   const matches = [];
+  const incomplete = [];
   for (const name of workbook.SheetNames) {
     if (/point|\sf$/i.test(name)) continue;               // ข้ามแผ่นสรุปคะแนน (Point) และสายตัดเชือก (F)
     const rows = sheetToRows(workbook.Sheets[name]);
     matches.push(...parseScheduleRows(rows));
+    incomplete.push(...parseScheduleIncomplete(rows, nowMs));
   }
-  return { matches, report: { sheets } };
+  return { matches, incomplete, report: { sheets } };
 }
