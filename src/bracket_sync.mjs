@@ -34,7 +34,7 @@ export function parseBrackets(workbook, sheetToRows) {
       const lay = layoutBrackets(blocks);
       // ประเภทคู่ 2 รอบ (เช่น BD12-15, MD, XD): รอบแรก (panel ก่อนสุดท้าย) เข้า orientDbl ; รอบสอง (panel สุดท้าย) เข้า planKo
       // ประเภทคู่สายเดี่ยว 1 รอบ (เช่น WD, GD12-15, GD16-19): ทั้งแผ่นเข้า planKo โดยตรง
-      const dblBlocks = lay && lay.panels.length >= 2 ? lay.panels.slice(0, -1).flat() : (lay && lay.panels.length === 1 ? [] : blocks);
+      const dblBlocks = lay && lay.panels.length >= 2 ? lay.panels.slice(0, -1).flat(2) : (lay && lay.panels.length === 1 ? [] : blocks);
       for (const b of dblBlocks) {
         const sc = normalizeScore(b.a, b.b);
         if (b.no === null || b.day === null || !b.n1 || !b.n2 || /^BYE$/i.test(b.n1) || /^BYE$/i.test(b.n2) || !sc) continue;

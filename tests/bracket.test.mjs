@@ -228,6 +228,14 @@ test("doubles: both pairs get their own-view score; bye, unfinished and unknown-
   assert.equal(orientDbl([{ ...parsed.dbl[0], day: 23 }], idx).unknown, 1);
 });
 
+test("two-stage doubles (e.g. BD11, MD, XD): every finished first-stage match goes to dbl, stage-2 matches do not", () => {
+  const pairs = (tag) => [1, 2, 3, 4].map((i) => `ก${tag}${i} สมมติ : ข${tag}${i} สมมติ`);
+  const first = bracketRows({ players: pairs("x"), results: { 100: [3, 1], 101: [3, 0], 102: [3, 2] }, noBase: 200, fillLater: true });
+  const second = bracketRows({ players: pairs("y"), results: { 200: [3, 0] }, startId: 200, noBase: 300 }).slice(3);   // ตัดหัวตารางออก
+  const parsed = parseBrackets(mkWb({ BD11: [...first, ...second] }), (ws) => ws._rows);
+  assert.deepEqual(parsed.dbl.map((m) => [m.no, `${m.a}-${m.b}`]), [[200, "3-1"], [201, "3-0"], [202, "3-2"]]);
+});
+
 test("runSync: pairings + results are written in write mode, reported in the summary (keys only, no names), and a bracket failure never undoes the group results", async () => {
   const s = koSetup({ 100: [3, 0] });
   const wb = mkWb({ "B17 F": s.rows, BD11: dblRows({ results: { 1: [3, 2] } }) });
