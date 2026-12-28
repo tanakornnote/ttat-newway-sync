@@ -246,7 +246,7 @@ test("runSync: pairings + results are written in write mode, reported in the sum
   assert.equal(r.written, 1);
   assert.ok(r.bracket.pairsCreated >= 3); assert.equal(r.bracket.writtenDbl, 2);
   assert.equal(fb.data.knockout[s.key(100)].score, "3-0");
-  assert.match(fb.data.last_audit, /กลุ่ม 1 · ลงคู่ตัดเชือก \d+ · ตัดเชือก \d+ · คู่ 2/);
+  assert.match(fb.data.last_audit, /กลุ่ม 1 · ลงคู่ตัดเชือก \d+ · ตัดเชือก \d+ · คู่ 1/);   // หนึ่งนัด (เขียนสองแถว)
   const logged = JSON.stringify(fb.data.sync.log);
   assert.ok(!/สมชาย|สมหมาย|อา อา/.test(logged), "no athlete names in sync/log");
   const fb2 = fakeFb({ scores: {}, knockout: {} });
@@ -355,4 +355,18 @@ test("retired/incomplete feeder score (e.g. 1-2): later round accepts own-row na
   const rb = bracketMatches(readBlocks(bad));
   const mBad = rb.matches.find((m) => m.isFinal && m.upper && m.lower);
   assert.equal(mBad, undefined, "unrelated name is never trusted");
+});
+
+test("doubles: writtenMatches counts a match once although both pairs' rows are written", async () => {
+  const parsed = parseBrackets(mkWb({ BD11: dblRows({ results: { 1: [3, 1] } }) }), (ws) => ws._rows);
+  const fb = fakeFb({ knockout: {} });
+  const r = await syncBrackets({ fb, parsed, dblIndex: buildDblIndex(DBL), write: true });
+  assert.deepEqual([r.written, r.writtenMatches], [2, 1]);
+});
+
+test("audit line counts a doubles match once", async () => {
+  const parsed = parseBrackets(mkWb({ BD11: dblRows({ results: { 1: [3, 1] } }) }), (ws) => ws._rows);
+  const fb = fakeFb({ knockout: {}, scores: {} });
+  await runSync({ fb, url: "u", mode: "write", index: new Map([["G-1", {}]]), dblIndex: buildDblIndex(DBL), download: async () => ({ buffer: Buffer.from("PK"), name: "x.xlsx" }), readWorkbook: () => ({}), parse: () => ({ matches: [], report: { sheets: [] } }), parseBr: () => parsed });
+  assert.match(fb.data.last_audit, /1 นัด \(กลุ่ม 0 · คู่ 1\)/);
 });

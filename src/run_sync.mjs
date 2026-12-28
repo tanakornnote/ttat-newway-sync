@@ -18,7 +18,7 @@ export async function runSync({ fb, url, mode, index, now = () => Date.now(), do
     sheetToRows = (ws) => XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: true });
   }
   const { matches: raw, incomplete: rawInc = [], report } = parse(workbook, sheetToRows, { nowMs: startedAt });
-  const { matches, nameMismatch, nameMismatches } = orientMatches(raw, index);
+  const { matches, nameMismatch, nameMismatches, typos } = orientMatches(raw, index);
   const scores = (await fb.get("scores")) || {};
   const plan = planWrites(matches, scores, new Set(index.keys()));
   const incomplete = orientIncomplete(rawInc, index).filter((x) => scores[x.key] === undefined || scores[x.key] === null || scores[x.key] === "");
@@ -35,8 +35,8 @@ export async function runSync({ fb, url, mode, index, now = () => Date.now(), do
     if (bracket && bracket.pairsCreated) parts.push(`ลงคู่ตัดเชือก ${bracket.pairsCreated}`);
     if (bracket && bracket.advanced) parts.push(`เข้ารอบถัดไป/บาย ${bracket.advanced}`);
     if (bracket && bracket.writtenKo) parts.push(`ตัดเชือก ${bracket.writtenKo}`);
-    if (bracket && bracket.writtenDbl) parts.push(`คู่ ${bracket.writtenDbl}`);
-    await fb.put("last_audit", `ซิงก์ผลจากไฟล์ผู้จัด ${written + extra} นัด (${parts.join(" · ")}) (${new Date(now()).toISOString().slice(11, 16)} UTC)`);
+    if (bracket && bracket.writtenDbl) parts.push(`คู่ ${bracket.writtenMatches - bracket.writtenKo}`);
+    await fb.put("last_audit", `ซิงก์ผลจากไฟล์ผู้จัด ${written + (bracket?.writtenMatches || 0)} นัด (${parts.join(" · ")}) (${new Date(now()).toISOString().slice(11, 16)} UTC)`);
   }
   const summary = {
     at: startedAt,
@@ -51,6 +51,7 @@ export async function runSync({ fb, url, mode, index, now = () => Date.now(), do
     unknown: plan.unknown.slice(0, 20),
     nameMismatch: nameMismatch.slice(0, 20),
     nameMismatches: (nameMismatches || []).slice(0, 20),
+    typos: typos.slice(0, 20),
     invalid: plan.invalid.slice(0, 20),
     sheets: report.sheets.slice(0, 80),
     bracket,

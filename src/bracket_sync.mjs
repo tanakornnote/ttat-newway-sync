@@ -189,10 +189,12 @@ export async function syncBrackets({ fb, parsed, ko = { slots: {}, finals: [] },
   const keys = Object.keys(writes);
   if (write) for (const key of keys) await fb.patch(`knockout/${key}`, writes[key]);
   const isDbl = (x) => x.startsWith("DBL-");
+  // นับเป็นนัด: นัดประเภทคู่รอบแรกเขียนสองแถว (คู่ละแถว)
+  const matchId = (x) => x.replace(/^DBL-(.+)-S\d+-(\d+)$/, "DBL-$1-$2");
   const kc = k.counters;
   return {
     parsed: kc.considered + o2.matches.length,
-    wouldWrite: keys.length, written: write ? keys.length : 0,
+    wouldWrite: keys.length, written: write ? keys.length : 0, writtenMatches: write ? new Set(keys.map(matchId)).size : 0,
     writtenKo: write ? keys.filter((x) => !isDbl(x)).length : 0, writtenDbl: write ? keys.filter(isDbl).length : 0,
     pairsCreated: write ? kc.created : 0, pairsWould: kc.created, pairsFilled: kc.filled, advanced: write ? kc.advanced : 0, advancedWould: kc.advanced,
     same: kc.same + kc.halfSame + dc.same, conflicts: [...kc.conflicts, ...dc.conflicts].slice(0, 20),

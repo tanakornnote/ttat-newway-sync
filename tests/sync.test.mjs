@@ -240,3 +240,35 @@ test("parseWorkbook + orientIncomplete: flags double w/o, partial scores, and pa
   assert.ok(!/ก|ข/.test(JSON.stringify(inc)), "no names in incomplete log");
 });
 
+
+// ชื่อสมมติ: สะกดต่างกันตัวเดียว (ณ/ฌ) กับอีกฝั่งตรง = คนเดิม ; ต่างมากกว่านั้น = ไม่ใช่
+test("orient: a one-character spelling slip is accepted when the other name matches exactly", () => {
+  const index = new Map([["K1", { h1: nameHash("ณภาพัฒน์ ตัวอย่างมาก"), h2: nameHash("มานะชัย สมมติสกุล") }]]);
+  const run = (p1, p2, score = "3-1") => orientMatches([{ key: "K1", score, p1, p2 }], index);
+  const substituted = run("ฌภาพัฒน์ ตัวอย่างมาก", "มานะชัย สมมติสกุล", "2-3");
+  assert.deepEqual(substituted.matches, [{ key: "K1", score: "2-3" }]);
+  assert.deepEqual(substituted.typos, ["K1"]);
+  assert.deepEqual(substituted.nameMismatch, []);
+  assert.deepEqual(run("มานะชัย สมมติสกุล", "ฌภาพัฒน์ ตัวอย่างมาก").matches, [{ key: "K1", score: "1-3" }], "swapped order in the file");
+  assert.deepEqual(run("ณภาพัฒน์ ตัวอย่างมา", "มานะชัย สมมติสกุล").typos, ["K1"], "one character missing");
+  assert.deepEqual(run("ณภาพัฒน์ ตัวอย่างมากก", "มานะชัย สมมติสกุล").typos, ["K1"], "one character extra");
+  for (const [p1, p2, why] of [
+    ["ฌภาพัฒน์ ตัวอย่างนาก", "มานะชัย สมมติสกุล", "two characters differ"],
+    ["ทดสอบชื่อ คนละคนเลย", "มานะชัย สมมติสกุล", "a different player"],
+    ["ฌภาพัฒน์ ตัวอย่างมาก", "มานะชั สมมติสกุล", "neither name is exact"],
+  ]) {
+    const r = run(p1, p2);
+    assert.deepEqual(r.matches, [], why);
+    assert.deepEqual(r.nameMismatch, ["K1"], why);
+    assert.deepEqual(r.typos, [], why);
+  }
+});
+
+test("status summary counts matches, not rows: a doubles match written for both pairs is one", async () => {
+  const fb = fakeFb({ sync: { config: { url: URL_OK } } });
+  const bracket = { parsed: 4, wouldWrite: 5, written: 5, writtenMatches: 3, writtenDbl: 4, same: 0, conflicts: [], incomplete: [] };
+  const summary = { at: 1, mode: "write", parsed: 2, wouldWrite: 2, written: 2, same: 0, conflicts: [], sheets: [], bracket, bracketError: "" };
+  await createHandler({ fb, runSync: async () => summary, mode: "write" }).runRequested({ id: "r1" });
+  assert.equal(fb.data.sync.status.summary.ko.written, 3);
+  assert.match(fb.data.sync.reply.message, /เขียน 3 นัด/);
+});
