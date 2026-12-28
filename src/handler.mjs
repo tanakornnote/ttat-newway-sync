@@ -49,6 +49,7 @@ function briefSummary(s) {
     at: s.at, mode: s.mode, parsed: s.parsed, wouldWrite: s.wouldWrite, written: s.written, same: s.same, conflicts: s.conflicts.length, incomplete: (s.incomplete || []).length, sheets: s.sheets.length,
     ko: s.bracket ? { parsed: b.parsed, wouldWrite: b.wouldWrite, written: b.writtenMatches ?? b.written, same: b.same, conflicts: b.conflicts.length, incomplete: (b.incomplete || []).length, pairs: b.pairsCreated, advanced: b.advanced, pairMismatch: b.pairMismatch, unrecognized: b.unrecognized } : null,
     koError: s.bracketError || "",
+    draw: s.skip?.draw || 0,
   };
 }
 function describe(s) {

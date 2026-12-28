@@ -4,6 +4,7 @@ import { parseWorkbook } from "./parse.mjs";
 import { planWrites } from "./plan.mjs";
 import { orientMatches, orientIncomplete } from "./orient.mjs";
 import { parseBrackets, syncBrackets } from "./bracket_sync.mjs";
+import { buildSkipReport } from "./report.mjs";
 
 export async function runSync({ fb, url, mode, index, now = () => Date.now(), download = downloadWorkbookBuffer, readWorkbook, parse = parseWorkbook, ko = { slots: {}, finals: [] }, roster = {}, dblIndex = new Map(), parseBr = parseBrackets }) {
   const startedAt = now();
@@ -17,7 +18,7 @@ export async function runSync({ fb, url, mode, index, now = () => Date.now(), do
     workbook = XLSX.read(buffer, { type: "buffer", cellDates: false });
     sheetToRows = (ws) => XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: true });
   }
-  const { matches: raw, incomplete: rawInc = [], report } = parse(workbook, sheetToRows, { nowMs: startedAt });
+  const { matches: raw, incomplete: rawInc = [], draw = [], report } = parse(workbook, sheetToRows, { nowMs: startedAt });
   const { matches, nameMismatch, nameMismatches, typos } = orientMatches(raw, index);
   const scores = (await fb.get("scores")) || {};
   const plan = planWrites(matches, scores, new Set(index.keys()));
@@ -25,9 +26,10 @@ export async function runSync({ fb, url, mode, index, now = () => Date.now(), do
   const written = mode === "write" ? Object.keys(plan.writes).length : 0;
   if (written > 0) await fb.patch("scores", plan.writes);
   // สายตัดเชือกเดี่ยว + ประเภทคู่ (ล้มเหลวส่วนนี้ไม่ทำให้ผลรอบกลุ่มที่เขียนไปแล้วเสียหาย — บันทึกเป็นข้อผิดพลาดแยก)
-  let bracket = null, bracketError = "";
+  let bracket = null, bracketError = "", parsedBr = null;
   try {
-    bracket = await syncBrackets({ fb, parsed: parseBr(workbook, sheetToRows), ko, roster, dblIndex, write: mode === "write" });
+    parsedBr = parseBr(workbook, sheetToRows);
+    bracket = await syncBrackets({ fb, parsed: parsedBr, ko, roster, dblIndex, write: mode === "write" });
   } catch (e) { bracketError = String(e.message || e).slice(0, 120); }
   const extra = bracket ? bracket.written : 0;
   if (written + extra > 0) {
@@ -38,6 +40,14 @@ export async function runSync({ fb, url, mode, index, now = () => Date.now(), do
     if (bracket && bracket.writtenDbl) parts.push(`คู่ ${bracket.writtenMatches - bracket.writtenKo}`);
     await fb.put("last_audit", `ซิงก์ผลจากไฟล์ผู้จัด ${written + (bracket?.writtenMatches || 0)} นัด (${parts.join(" · ")}) (${new Date(now()).toISOString().slice(11, 16)} UTC)`);
   }
+  // รายการที่ไม่ได้นำเข้า (แยกออกจาก bracket เพื่อไม่ให้ log ซ้ำ)
+  const { koDraw = [], koUnrecognized = [], koUnknown = [], ...bracketLog } = bracket || {};
+  const skip = buildSkipReport({
+    draw, typos, index, dblIndex, koDraw, koUnrecognized, koUnknown,
+    unknownGroup: matches.filter((m) => plan.unknown.includes(m.key)),
+    dblDraw: parsedBr?.dblDraw, skippedSheets: parsedBr?.skipped,
+    today: Number(new Date(startedAt).toLocaleString("en-US", { timeZone: "Asia/Bangkok", day: "numeric" })),
+  });
   const summary = {
     at: startedAt,
     file: name || "",
@@ -54,8 +64,9 @@ export async function runSync({ fb, url, mode, index, now = () => Date.now(), do
     typos: typos.slice(0, 20),
     invalid: plan.invalid.slice(0, 20),
     sheets: report.sheets.slice(0, 80),
-    bracket,
+    bracket: bracket ? bracketLog : null,
     bracketError,
+    skip,
   };
   await fb.put(`sync/log/${startedAt}`, summary);
   return summary;

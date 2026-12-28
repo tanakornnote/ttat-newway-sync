@@ -370,3 +370,11 @@ test("audit line counts a doubles match once", async () => {
   await runSync({ fb, url: "u", mode: "write", index: new Map([["G-1", {}]]), dblIndex: buildDblIndex(DBL), download: async () => ({ buffer: Buffer.from("PK"), name: "x.xlsx" }), readWorkbook: () => ({}), parse: () => ({ matches: [], report: { sheets: [] } }), parseBr: () => parsed });
   assert.match(fb.data.last_audit, /1 นัด \(กลุ่ม 0 · คู่ 1\)/);
 });
+
+test("doubles: a first-stage block with one side still blank is kept for the report", () => {
+  const rows = dblRows({ results: { 1: [3, 1] } });
+  rows.at(-2)[6] = ""; rows.at(-2)[22] = 0; rows.at(-2)[23] = 1;   // นัด 3: ช่องบนว่างแต่มีสกอร์
+  const parsed = parseBrackets(mkWb({ BD11: rows }), (ws) => ws._rows);
+  const kept = parsed.dblDraw.find((m) => m.no === 3);
+  assert.deepEqual([kept?.upper, kept?.a, kept?.b], ["", 0, 1]);
+});

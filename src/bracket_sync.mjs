@@ -14,7 +14,7 @@ export const DBL_SHEETS = { "BD12-15": "BD1215", "GD12-15": "GD1215", "BD16-19":
 
 // คืน { ko: [{key,upper,lower,score}], dbl: [{event,no,day,upper,lower,a,b}], skipped: [ชื่อแผ่น], layoutConflicts }
 export function parseBrackets(workbook, sheetToRows) {
-  const ko = [], dbl = [], skipped = [];
+  const ko = [], dbl = [], dblDraw = [], skipped = [];
   let layoutConflicts = 0;
   for (const name of workbook.SheetNames) {
     const k = KO_SHEET.exec(name);
@@ -37,6 +37,7 @@ export function parseBrackets(workbook, sheetToRows) {
       const dblBlocks = lay && lay.panels.length >= 2 ? lay.panels.slice(0, -1).flat(2) : (lay && lay.panels.length === 1 ? [] : blocks);
       for (const b of dblBlocks) {
         const sc = normalizeScore(b.a, b.b);
+        if (b.no !== null && b.day !== null && (b.n1 || b.n2)) dblDraw.push({ event: code, no: b.no, day: b.day, upper: b.n1, lower: b.n2, a: b.a, b: b.b });
         if (b.no === null || b.day === null || !b.n1 || !b.n2 || /^BYE$/i.test(b.n1) || /^BYE$/i.test(b.n2) || !sc) continue;
         dbl.push({ event: code, no: b.no, day: b.day, upper: b.n1, lower: b.n2, a: sc[0], b: sc[1] });
       }
@@ -53,7 +54,7 @@ export function parseBrackets(workbook, sheetToRows) {
       }
     }
   }
-  return { ko, dbl, skipped, layoutConflicts };
+  return { ko, dbl, dblDraw, skipped, layoutConflicts };
 }
 
 const flip = (score) => score.split("-").reverse().join("-");
@@ -72,7 +73,7 @@ const isOpenDoublesPair = (nm) => {
 //   ko = { slots, finals } จาก data/ko.json ; roster = { รุ่น: Set(แฮชชื่อ) } ; knockout = ค่าปัจจุบันใน Firebase
 export function planKo(parsed, ko, roster, knockout) {
   const writes = {};
-  const c = { advanced: 0, halfSame: 0, created: 0, filled: 0, same: 0, conflicts: [], incomplete: [], pairMismatch: 0, pairMismatches: [], waiting: 0, unrecognized: 0, unknown: 0, considered: 0 };
+  const c = { advanced: 0, halfSame: 0, created: 0, filled: 0, same: 0, conflicts: [], incomplete: [], pairMismatch: 0, pairMismatches: [], waiting: 0, unrecognized: 0, unrecognizedKeys: [], unknown: 0, unknownMatches: [], considered: 0 };
   const pushMismatch = (key, e, fp1, fp2, fscore) => {
     c.pairMismatch++;
     // เก็บเฉพาะแฮชชื่อ + คะแนน (ไม่มีชื่อจริงใน sync/log — หน้าแอปเทียบแฮชกลับเป็นชื่อจากทะเบียนในเครื่องเอง)
@@ -86,14 +87,14 @@ export function planKo(parsed, ko, roster, knockout) {
   const finals = new Set(ko.finals);
   for (const m of parsed) {
     const slot = m.isFinal ? null : ko.slots[m.key];
-    if (m.isFinal ? !finals.has(m.event) : !slot) { c.unknown++; continue; }
+    if (m.isFinal ? !finals.has(m.event) : !slot) { c.unknown++; c.unknownMatches.push({ key: m.key, score: m.score }); continue; }
     const known = roster[m.event];
     const openDbl = DBL_CODES.has(m.event) && (!known || known.size === 0);
     const isKnown = (nm) => openDbl ? isOpenDoublesPair(nm) : !!(known && known.has(foldHash(nm)));
     if (m.upper === null || m.lower === null) {   // รู้ผู้เล่นฝั่งเดียว (มือวางที่ได้ BYE / ผู้ชนะรอบก่อนที่จบแล้ว) → ลงชื่อเข้ารอบนี้
       const nm = m.upper ?? m.lower, side = m.upper !== null ? "p1" : "p2";
       const hn = foldHash(nm);
-      if (!isKnown(nm)) { if (PLACEHOLDER.test(nm)) c.waiting++; else c.unrecognized++; continue; }
+      if (!isKnown(nm)) { if (PLACEHOLDER.test(nm)) c.waiting++; else { c.unrecognized++; c.unrecognizedKeys.push(m.key); } continue; }
       const e = knockout?.[m.key] || {};
       const e1 = e.p1 ? foldHash(e.p1) : null, e2 = e.p2 ? foldHash(e.p2) : null;
       if (e1 === hn || e2 === hn) { c.halfSame++; continue; }
@@ -107,7 +108,7 @@ export function planKo(parsed, ko, roster, knockout) {
     }
     const hu = foldHash(m.upper), hl = foldHash(m.lower);
     if (!isKnown(m.upper) || !isKnown(m.lower)) {
-      if (PLACEHOLDER.test(m.upper) || PLACEHOLDER.test(m.lower)) c.waiting++; else c.unrecognized++;
+      if (PLACEHOLDER.test(m.upper) || PLACEHOLDER.test(m.lower)) c.waiting++; else { c.unrecognized++; c.unrecognizedKeys.push(m.key); }
       continue;
     }
     c.considered++;
@@ -202,5 +203,6 @@ export async function syncBrackets({ fb, parsed, ko = { slots: {}, finals: [] },
     waiting: kc.waiting, unrecognized: kc.unrecognized, pairMismatch: kc.pairMismatch + o2.pairMismatch, pairMismatches: kc.pairMismatches.slice(0, 20), unknown: kc.unknown + o2.unknown,
     skippedSheets: parsed.skipped.slice(0, 20), layoutConflicts: parsed.layoutConflicts,
     writtenKeys: write ? keys : [],
+    koDraw: kc.pairMismatches.map((x) => x.key), koUnrecognized: kc.unrecognizedKeys, koUnknown: kc.unknownMatches,
   };
 }

@@ -60,15 +60,31 @@ export function parseScheduleIncomplete(rows, nowMs) {
   return out;
 }
 
+// ทุกนัดรอบแบ่งกลุ่มที่มีชื่อครบ ไม่ว่าแข่งแล้วหรือยัง (ใช้จับสายที่ผู้จัดเปลี่ยน)
+export function parseScheduleDraw(rows) {
+  const out = [];
+  let inTable = false;
+  for (const r of rows) {
+    if (!inTable) { if (String(r[0]).trim() === "Date" && String(r[2]).trim().startsWith("No")) inTable = true; continue; }
+    const no = r[COL.no], event = String(r[COL.event] ?? "").trim(), group = r[COL.group];
+    if (typeof no !== "number" || !event || typeof group !== "number" || !/^R:\d+$/.test(String(r[COL.round]).trim())) continue;
+    const p1 = String(r[COL.p1] ?? "").trim(), p2 = String(r[COL.p2] ?? "").trim();
+    if (p1 && p2) out.push({ key: `${event}-G${group}-M${no}`, p1, p2 });
+  }
+  return out;
+}
+
 export function parseWorkbook(workbook, sheetToRows, { nowMs } = {}) {
   const sheets = workbook.SheetNames.map((name) => ({ name, range: workbook.Sheets[name]?.["!ref"] || "" }));
   const matches = [];
   const incomplete = [];
+  const draw = [];
   for (const name of workbook.SheetNames) {
     if (/point|\sf$/i.test(name)) continue;               // ข้ามแผ่นสรุปคะแนน (Point) และสายตัดเชือก (F)
     const rows = sheetToRows(workbook.Sheets[name]);
     matches.push(...parseScheduleRows(rows));
     incomplete.push(...parseScheduleIncomplete(rows, nowMs));
+    draw.push(...parseScheduleDraw(rows));
   }
-  return { matches, incomplete, report: { sheets } };
+  return { matches, incomplete, draw, report: { sheets } };
 }
