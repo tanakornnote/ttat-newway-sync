@@ -409,3 +409,62 @@ test("knockout: a ranked name matches the registry, fills the empty side without
   assert.equal(counters.pairMismatch, 0);
   assert.deepEqual(writes["MS-final"], { p1: "สมชาย ก", score: "3-1" });
 });
+
+// ---- รอบรอง/ชิง เดี่ยวทั่วไป เล่นแบบชนะ 4 เกม (7 เกม) ส่วนรอบก่อนหน้าชนะ 3 เกม ----
+function finalSheet({ sf1 = ["", ""], sf2 = ["", ""], final = ["", ""], finalNames = ["", ""], sfNames = true }) {
+  const match = (id, n1, n2, [a, b], f) => {
+    const up = row(), lo = row();
+    up[0] = id; up[1] = DAY; up[2] = id; up[6] = n1; lo[6] = n2; up[22] = a; up[23] = b;
+    if (f) { up[5] = f; lo[5] = f + 1; }
+    return [up, lo];
+  };
+  const half = (start, f, n, sf) => [
+    ...match(start, n[0], n[1], [3, 0], f), ...match(start + 1, n[2], n[3], [3, 2], f + 2),
+    ...match(start + 2, sfNames ? n[0] : "", sfNames ? n[2] : "", sf),
+  ];
+  return [row(), row(), header(), ...half(10, 1, ["ก1", "ข1", "ค1", "ง1"], sf1), ...half(20, 5, ["ก2", "ข2", "ค2", "ง2"], sf2), ...match(30, finalNames[0], finalNames[1], final)];
+}
+const byNo = (matches, no) => matches.find((m) => m.no === no);
+
+test("best of 7: semifinal results of 4 games are read and send the winners to the final", () => {
+  const r = bracketMatches(readBlocks(finalSheet({ sf1: [4, 2], sf2: [3, 4], final: [4, 3] })), { longFinals: true });
+  assert.equal(byNo(r.matches, 12).score, "4-2");
+  assert.equal(byNo(r.matches, 22).score, "3-4");
+  assert.deepEqual([byNo(r.matches, 30).upper, byNo(r.matches, 30).lower, byNo(r.matches, 30).score], ["ก1", "ค2", "4-3"]);
+  assert.equal(byNo(r.matches, 10).score, "3-0", "earlier rounds stay best of 5");
+});
+
+test("best of 7: three games do not finish a semifinal or a final, and raise no card while in play", () => {
+  const r = bracketMatches(readBlocks(finalSheet({ sf1: [3, 1], sf2: ["w/o", "w/o"], final: [3, 0], finalNames: ["ก1", "ก2"] })), { longFinals: true });
+  assert.deepEqual([byNo(r.matches, 12).score, byNo(r.matches, 12).incomplete], [null, null]);
+  assert.deepEqual([byNo(r.matches, 30).score, byNo(r.matches, 30).incomplete], [null, null]);
+  assert.equal(byNo(r.matches, 22).incomplete, "w/o-w/o");
+});
+
+test("best of 7: a walkover still counts whether the organiser writes 3 or 4", () => {
+  const r = bracketMatches(readBlocks(finalSheet({ sf1: [4, "w/o"], sf2: ["w/o", 3] })), { longFinals: true });
+  assert.equal(byNo(r.matches, 12).score, "4-0");
+  assert.equal(byNo(r.matches, 22).score, "0-3");
+});
+
+test("best of 7: only the open singles final sheets use it", () => {
+  const rows = finalSheet({ sf1: [3, 1], sf2: [4, 1] });
+  const parsed = parseBrackets({ SheetNames: ["MS F", "B9 F"], Sheets: { "MS F": rows, "B9 F": rows } }, (x) => x);
+  const score = (key) => parsed.ko.find((m) => m.key === key).score;
+  assert.equal(score("MS-22-12"), null);
+  assert.equal(score("MS-22-22"), "4-1");
+  assert.equal(score("B9-22-12"), "3-1");
+  assert.equal(score("B9-22-22"), null);
+});
+
+test("best of 7: a final sheet drawn as one bracket (no separate final row) uses it for its last two rounds", () => {
+  const players = ["ก1", "ข1", "ค1", "ง1", "จ1", "ฉ1", "ช1", "ซ1"];
+  const results = { 100: [3, 0], 101: [3, 1], 102: [3, 2], 103: [3, 0], 104: [4, 0], 105: [3, 4], 106: [4, 2] };
+  const rows = bracketRows({ players, results, fillLater: false });
+  for (const [id, a, b] of [[104, "ก1", "ค1"], [105, "จ1", "ช1"], [106, "ก1", "ช1"]]) {
+    const i = rows.findIndex((r) => r[0] === id); rows[i][6] = a; rows[i + 1][6] = b;
+  }
+  const r = bracketMatches(readBlocks(rows), { longFinals: true });
+  assert.deepEqual(r.matches.map((m) => m.score), ["3-0", "3-1", "3-2", "3-0", "4-0", "3-4", "4-2"]);
+  assert.equal(r.matches.at(-1).isFinal, true);
+});

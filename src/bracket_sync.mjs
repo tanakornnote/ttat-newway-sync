@@ -19,7 +19,9 @@ export function parseBrackets(workbook, sheetToRows) {
   for (const name of workbook.SheetNames) {
     const k = KO_SHEET.exec(name);
     if (k) {
-      const r = bracketMatches(readBlocks(sheetToRows(workbook.Sheets[name])));
+      // เดี่ยวทั่วไป (MS/WS) รอบรองและชิงในแผ่น F เล่นแบบชนะ 4 เกม
+      const longFinals = (k[1] === "MS" || k[1] === "WS") && k[2] === "F";
+      const r = bracketMatches(readBlocks(sheetToRows(workbook.Sheets[name])), { longFinals });
       if (!r.ok) { skipped.push(name); continue; }
       layoutConflicts += r.conflicts;
       for (const m of r.matches) {

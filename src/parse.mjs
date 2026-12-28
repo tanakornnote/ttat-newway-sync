@@ -7,12 +7,13 @@ const COL = { no: 2, event: 3, round: 4, group: 5, p1: 7, res1: 9, res2: 13, p2:
 
 const isWo = (v) => typeof v === "string" && /^w\/?o\.?$/i.test(v.trim());
 
-export function normalizeScore(a, b) {
-  if (Number.isInteger(a) && Number.isInteger(b) && ((a === 3 && b >= 0 && b <= 2) || (b === 3 && a >= 0 && a <= 2))) {
+// need = จำนวนเกมที่ต้องชนะ (3 = แบบ 5 เกม ; 4 = แบบ 7 เกม รอบรอง/ชิงเดี่ยวทั่วไป) ; ชนะบายรับทั้ง 3 และ need
+export function normalizeScore(a, b, need = 3) {
+  if (Number.isInteger(a) && Number.isInteger(b) && ((a === need && b >= 0 && b < need) || (b === need && a >= 0 && a < need))) {
     return [a, b];
   }
-  if (a === 3 && isWo(b)) return [3, 0];
-  if (b === 3 && isWo(a)) return [0, 3];
+  if ((a === 3 || a === need) && isWo(b)) return [a, 0];
+  if ((b === 3 || b === need) && isWo(a)) return [0, b];
   return null;
 }
 

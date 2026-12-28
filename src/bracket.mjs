@@ -86,11 +86,11 @@ export function layoutBrackets(blocks) {
 }
 
 // ผู้ชนะของนัด (ชื่อ) หรือ null ถ้ายังไม่จบ/ยังไม่รู้คู่
-function winnerOf(b, upper, lower) {
+function winnerOf(b, upper, lower, need) {
   if (upper === null || lower === null) return null;
   if (isBye(upper)) return isBye(lower) ? null : lower;
   if (isBye(lower)) return upper;
-  const sc = normalizeScore(b.a, b.b);
+  const sc = normalizeScore(b.a, b.b, need);
   if (!sc) return null;
   return sc[0] > sc[1] ? upper : lower;
 }
@@ -110,15 +110,18 @@ export function foldHash(s) {
 
 // ทุกนัดที่รู้ตัวผู้เล่นครบสองฝั่ง (ยังไม่เล่นก็นับ): [{ no, day, isFinal, upper, lower, score|null }]  score = เซ็ตของผู้เล่นบน-ล่าง เมื่อจบแล้ว
 // ชื่อที่ยังเป็นข้อความแทน (เช่น "ที่ 1 กลุ่ม 1") ก็ถูกส่งออกมาด้วย — ผู้เรียกเป็นคนกรองด้วยทะเบียนนักกีฬา
-export function bracketMatches(blocks) {
+// longFinals: รอบรองและชิงของแผ่นนี้เล่นแบบชนะ 4 เกม. แผ่นมีสองแบบ: สองฝั่ง + แถวนัดชิงแยก (รอบรอง = รอบสุดท้ายของแต่ละฝั่ง)
+// หรือสายเดียว (รอบรอง + ชิง = สองรอบสุดท้าย)
+export function bracketMatches(blocks, { longFinals = false } = {}) {
   const lay = layoutBrackets(blocks);
   if (!lay) return { ok: false, matches: [], conflicts: 0 };
   const matches = [];
   let conflicts = 0;   // นัดที่ชื่อในแถวของนัดเองไม่ตรงกับที่ไล่ผู้ชนะมา (รูปแบบแผ่นไม่ตรงที่คาด) — ข้าม ไม่เดา
   const same = (x, y) => normalizeName(x) === normalizeName(y);
   // later=true: นัดรอบหลัง (ผู้เล่นมาจากการไล่ผู้ชนะ) — ถ้ารู้ผู้เล่นฝั่งเดียว (เช่น มือวางที่ได้ BYE) ส่งออกเป็นนัด partial ให้ลงชื่อเข้ารอบนี้ไว้ก่อน
-  const play = (b, upper, lower, isFinal, later) => {
-    const w = winnerOf(b, upper, lower);
+  const play = (b, upper, lower, isFinal, later, long) => {
+    const need = long ? 4 : 3;
+    const w = winnerOf(b, upper, lower, need);
     if (later && (upper === null) !== (lower === null)) {
       const nm = upper ?? lower;
       if (nm && !isBye(nm)) {
@@ -130,8 +133,10 @@ export function bracketMatches(blocks) {
     if (upper && lower && !isBye(upper) && !isBye(lower)) {
       if ((b.n1 && !same(b.n1, upper)) || (b.n2 && !same(b.n2, lower))) conflicts++;
       else {
-        const sc = normalizeScore(b.a, b.b);
-        const inc = sc ? null : incompleteLabel(b.a, b.b);
+        const sc = normalizeScore(b.a, b.b, need);
+        // นัดแบบ 7 เกมที่ยังแข่งอยู่ไม่ส่งเป็น "สกอร์ไม่ครบ": การ์ดในแอปให้เลือกได้แค่ผลแบบ 5 เกม กดแล้วจะได้ผลผิด
+        let inc = sc ? null : incompleteLabel(b.a, b.b);
+        if (long && inc !== "w/o-w/o") inc = null;
         matches.push({ no: b.no, day: b.day, isFinal, upper, lower, score: sc ? `${sc[0]}-${sc[1]}` : null, incomplete: inc });
       }
     }
@@ -151,13 +156,14 @@ export function bracketMatches(blocks) {
       const winners = round.map((b, j) => {
         const upper = ri === 0 ? (b.n1 || null) : pickSide(prev[2 * j], b.n1);
         const lower = ri === 0 ? (b.n2 || null) : pickSide(prev[2 * j + 1], b.n2);
-        return play(b, upper, lower, !lay.final && ri === rounds.length - 1 && round.length === 1, ri > 0);
+        return play(b, upper, lower, !lay.final && ri === rounds.length - 1 && round.length === 1, ri > 0,
+          longFinals && ri >= rounds.length - (lay.final ? 1 : 2));
       });
       prev = winners;
     });
     tops.push(prev.length === 1 ? prev[0] : null);
   }
-  if (lay.final) play(lay.final, pickSide(tops[0], lay.final.n1), pickSide(tops[1], lay.final.n2), true, true);
+  if (lay.final) play(lay.final, pickSide(tops[0], lay.final.n1), pickSide(tops[1], lay.final.n2), true, true, longFinals);
   return { ok: true, matches, conflicts };
 }
 
