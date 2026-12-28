@@ -20,6 +20,14 @@ export function excelDay(serial) {
 }
 
 // คืนรายการนัด [{ id, day, no, f1, f2, n1, n2, a, b }] เรียงตามแผ่น
+// ยศทหาร/ตำรวจหน้าชื่อ: ผู้จัดเติมในรอบท้าย ๆ แต่ทะเบียนนักกีฬาไม่มี → ตัดทิ้งตั้งแต่ตอนอ่าน (ประเภทคู่ตัดทั้งสองชื่อ)
+// รับเฉพาะคำยศเต็ม กันชื่อจริงที่ขึ้นต้นคล้ายยศ (เช่น ร้อยแก้ว สิบทิศ)
+const TTT = "(?:ตรี|โท|เอก)";
+const RANK = new RegExp(`(^|:\\s*)(?:ว่าที่\\s*)?(?:จ่าสิบ(?:ตำรวจ)?${TTT}?|พันจ่า(?:อากาศ)?${TTT}|จ่าอากาศ${TTT}|จ่า${TTT}|ดาบตำรวจ|พล(?:ตำรวจ)?${TTT}|(?:พัน|ร้อย|สิบ)(?:ตำรวจ)?${TTT}|นาวา(?:อากาศ)?${TTT}|เรือ(?:อากาศ)?${TTT}|พลทหาร)(?:หญิง)?\\s*(?=[^\\s:])`, "g");
+export function stripRank(s) {
+  return String(s ?? "").replace(/[\u200b-\u200d\ufeff]/g, "").trim().replace(RANK, "$1");
+}
+
 export function readBlocks(rows) {
   let start = -1;
   for (let i = 0; i < rows.length; i++) {
@@ -34,7 +42,7 @@ export function readBlocks(rows) {
     const s = rows[i + 1];
     out.push({
       id: r[COL.id], day: excelDay(r[COL.day]), no: typeof r[COL.no] === "number" ? r[COL.no] : null,
-      f1: r[COL.f], f2: s[COL.f], n1: String(r[COL.name] ?? "").trim(), n2: String(s[COL.name] ?? "").trim(),
+      f1: r[COL.f], f2: s[COL.f], n1: stripRank(r[COL.name]), n2: stripRank(s[COL.name]),
       a: r[COL.w], b: r[COL.x],
     });
     i++;

@@ -378,3 +378,34 @@ test("doubles: a first-stage block with one side still blank is kept for the rep
   const kept = parsed.dblDraw.find((m) => m.no === 3);
   assert.deepEqual([kept?.upper, kept?.a, kept?.b], ["", 0, 1]);
 });
+
+// ---- ยศทหาร/ตำรวจหน้าชื่อ: ผู้จัดเติมมาในรอบท้าย ๆ แต่ทะเบียนนักกีฬาไม่มียศ ----
+test("names: a military or police rank in front of a name is dropped, in singles and in both names of a pair", () => {
+  const players = [
+    "ดาบตำรวจสมชาย ก", "ร้อยตำรวจโทสมหมาย ข",
+    "สิบเอกหญิงสมหญิง ค : จ่าสิบเอกหญิงสมใจ ง", "ร้อยตำรวจเอกหญิง สมปอง จ",
+    "ว่าที่ร้อยตรีสมคิด ฉ", "พลตำรวจตรีสมพร ช",
+    "จ่าอากาศเอกสมหวัง ซ", "พันจ่าเอกสมศักดิ์ ฌ",
+  ];
+  const got = readBlocks(bracketRows({ players })).slice(0, 4).flatMap((b) => [b.n1, b.n2]);
+  assert.deepEqual(got, [
+    "สมชาย ก", "สมหมาย ข", "สมหญิง ค : สมใจ ง", "สมปอง จ",
+    "สมคิด ฉ", "สมพร ช", "สมหวัง ซ", "สมศักดิ์ ฌ",
+  ]);
+});
+
+test("names: ordinary names that only look a little like a rank are left alone", () => {
+  const players = ["ร้อยแก้ว ก", "สิบทิศ ข", "พันธ์ศักดิ์ ค", "จ่าง ง", "ดาบเพชร จ", "เรือนแก้ว ฉ", "BYE", "ที่ 1 กลุ่ม 2"];
+  const got = readBlocks(bracketRows({ players })).slice(0, 4).flatMap((b) => [b.n1, b.n2]);
+  assert.deepEqual(got, players);
+});
+
+test("knockout: a ranked name matches the registry, fills the empty side without the rank, and lets the result in", () => {
+  const roster = { MS: new Set(["สมชาย ก", "สมหมาย ข"].map(foldHash)) };
+  const [b] = readBlocks(bracketRows({ players: ["ดาบตำรวจสมชาย ก", "สมหมาย ข"] }));
+  const parsed = [{ key: "MS-final", event: "MS", isFinal: true, upper: b.n1, lower: b.n2, score: "3-1", incomplete: null }];
+  const { writes, counters } = planKo(parsed, { slots: {}, finals: ["MS"] }, roster, { "MS-final": { p2: "สมหมาย ข" } });
+  assert.equal(counters.unrecognized, 0);
+  assert.equal(counters.pairMismatch, 0);
+  assert.deepEqual(writes["MS-final"], { p1: "สมชาย ก", score: "3-1" });
+});
