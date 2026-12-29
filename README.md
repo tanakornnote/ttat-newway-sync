@@ -14,6 +14,15 @@
 2. ทดลองสั่งด้วยมือ: `gh workflow run sync.yml --repo tanakornnote/ttat-newway-sync -f url=https://ttatregister.github.io/result/Ambassador-Cup-2026.html`
 3. เปิดโหมดเขียนจริงภายหลัง: `gh variable set SYNC_MODE --body write --repo tanakornnote/ttat-newway-sync`
 
+## บัญชีของตัวซิงก์ (จำเป็นเมื่อใช้กฎล็อกการเขียน)
+1. Firebase console → Authentication → Users → Add user (อีเมลและรหัสผ่านใช้เฉพาะตัวซิงก์) แล้วคัดลอก User UID
+2. Realtime Database → Data: เพิ่ม `people/bots/{UID}` = `true` (ชนิด boolean)
+3. ตั้ง GitHub Secrets (พิมพ์ค่าตอนคำสั่งถาม อย่าใส่ในคำสั่ง)
+   - `gh secret set FIREBASE_BOT_EMAIL --repo tanakornnote/ttat-newway-sync`
+   - `gh secret set FIREBASE_BOT_PASSWORD --repo tanakornnote/ttat-newway-sync`
+
+ไม่ตั้งสองค่านี้ ตัวซิงก์จะทำงานแบบไม่ล็อกอิน ซึ่งกฎล็อกจะปฏิเสธการเขียน
+
 ## ทดสอบ
 `npm test` (ไม่ต้องติดตั้ง puppeteer/xlsx)
 
